@@ -1204,7 +1204,9 @@ DisplayGameDebugText()
 	// custom
 	if (bDisplayCheatStr)
 	{
+		#ifdef GTA_PC_CONTROLS
 		sprintf(str, "%s", CPad::KeyBoardCheatString);
+		#endif
 		AsciiToUnicode(str, ustr);
 
 		CFont::SetPropOn();
@@ -2026,94 +2028,15 @@ void TheGame(void)
 	DMAudio.Terminate();
 }
 
-
+#include <kernel.h>
+#include <sifrpc.h>
 void SystemInit()
 {
 #ifdef USE_CUSTOM_ALLOCATOR
 	InitMemoryMgr();
 #endif
 	
-#ifdef GTA_PS2
-	CFileMgr::InitCdSystem();
-	
-	char path[256];
-	
-	sprintf(path, "cdrom0:\\%s%s;1", "SYSTEM\\", "IOPRP241.IMG");
-	
-	sceSifInitRpc(0);
-	
-	while ( !sceSifRebootIop(path) )
-		;
-	while( !sceSifSyncIop() )
-		;
-	
-	sceSifInitRpc(0);
-	
-	CFileMgr::InitCdSystem();
-	
-	sceFsReset();
-
-	CFileMgr::InitCd();
-	
-	char modulepath[256];
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "SIO2MAN.IRX");
-	LoadModule(modulepath);
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "PADMAN.IRX");
-	LoadModule(modulepath);
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "LIBSD.IRX");
-	LoadModule(modulepath);
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "SDRDRV.IRX");
-	LoadModule(modulepath);
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "MCMAN.IRX");
-	LoadModule(modulepath);
-	
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "MCSERV.IRX");
-	LoadModule(modulepath);
-
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "CDSTREAM.IRX");
-	LoadModule(modulepath);
-
-	strcpy(modulepath, "cdrom0:\\");
-	strcat(modulepath, "SYSTEM\\");
-	strcat(modulepath, "SAMPMAN2.IRX");
-	LoadModule(modulepath);
-#endif
-	
-
-#ifdef GTA_PS2
-	ThreadParam param;
-	
-	param.entry = &IdleThread;
-	param.stack = idleThreadStack;
-	param.stackSize = 2048;
-	param.initPriority = 127;
-	param.gpReg = &_gp;
-	
-	int thread = CreateThread(&param);
-	StartThread(thread, NULL);
-#else
-	//
-#endif
-	
+sceSifInitRpc(0);	
 #ifdef GTA_PS2_STUFF
 	CPad::Initialise();
 #endif
@@ -2124,35 +2047,8 @@ void SystemInit()
 	CGame::nastyGame = true;
 	FrontEndMenuManager.m_PrefsAllowNastyGame = true;
 	
-#ifdef GTA_PS2
-	// TODO(MIAMI): this code probably went elsewhere?
-	int32 lang = sceScfGetLanguage();
-	if ( lang  == SCE_ITALIAN_LANGUAGE )
-		FrontEndMenuManager.m_PrefsLanguage = LANGUAGE_ITALIAN;
-	else if ( lang  == SCE_SPANISH_LANGUAGE )
-		FrontEndMenuManager.m_PrefsLanguage = LANGUAGE_SPANISH;
-	else if ( lang  == SCE_GERMAN_LANGUAGE )
-	{
-		CGame::germanGame = true;
-		CGame::nastyGame = false;
-		FrontEndMenuManager.m_PrefsAllowNastyGame = false;
-		FrontEndMenuManager.m_PrefsLanguage = LANGUAGE_GERMAN;
-	}
-	else if ( lang  == SCE_FRENCH_LANGUAGE )
-	{
-		CGame::frenchGame = true;
-		CGame::nastyGame = false;
-		FrontEndMenuManager.m_PrefsAllowNastyGame = false;
-		FrontEndMenuManager.m_PrefsLanguage = LANGUAGE_FRENCH;
-	}
-	else
-		FrontEndMenuManager.m_PrefsLanguage = LANGUAGE_AMERICAN;
-	
-	FrontEndMenuManager.InitialiseMenuContentsAfterLoadingGame();
-#else
-	//
-#endif
-	
+FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_AMERICAN;
+FrontEndMenuManager.InitialiseMenuContentsAfterLoadingGame();
 #ifdef GTA_PS2
 	TheMemoryCard.Init();
 #endif
@@ -2161,7 +2057,7 @@ void SystemInit()
 int VBlankCounter(int ca)
 {
 	frameCount++;
-	ExitHandler();
+	//ExitHandler();
 	return 0;
 }
 
@@ -2324,34 +2220,30 @@ void GameInit(bool onlyRW)
 			"\\TXD\\SPLASH1.TXD;1"
 		};
 		
-		for ( int32 i = 0; i < ARRAY_SIZE(files); i++ )
-			SkyRegisterFileOnCd([i]);
+		//for ( int32 i = 0; i < ARRAY_SIZE(files); i++ )
+			//SkyRegisterFileOnCd([i]);
 #endif
 		
 #ifdef GTA_PS2
-		AddIntcHandler(INTC_VBLANK_S, VBlankCounter, 0);
+		//AddIntcHandler(INTC_VBLANK_S, VBlankCounter, 0);
 #endif
 		
 #ifdef GTA_PS2
-		sceCdCLOCK rtc;
-		sceCdReadClock(&rtc);
-		uint32 seed = rtc.minute + rtc.day;
-		uint32 seed2 = (seed << 4)-seed;
-		uint32 seed3 = (seed2 << 4)-seed2;
-		srand ((seed3<<4)+rtc.second);
+		srand(12345);
 #else
 		//TODO: mysrand();
 #endif
 		
 		// gameAlreadyInitialised = true;	// why is this gone?
 	}
-}
+
 
 int32 SkipAllMPEGs;
 int32 gMemoryStickLoadOK;
 
 void PlayIntroMPEGs()
 {
+#if 0
 #ifdef GTA_PS2
 	if (gameAlreadyInitialised)
 		RpSkySuspend();
@@ -2393,6 +2285,7 @@ void PlayIntroMPEGs()
 		RpSkyResume();
 #else
 	//TODO
+#endif
 #endif
 }
 

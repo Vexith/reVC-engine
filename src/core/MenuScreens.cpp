@@ -1,4 +1,5 @@
 #include "common.h"
+#ifndef PS2_MENU
 #include "Frontend.h"
 #ifdef PC_MENU
 
@@ -352,5 +353,6 @@ CMenuScreen aScreens[] = {
 	{ "", 0, 0, },
 };
 
+#endif
 #endif
 #endif

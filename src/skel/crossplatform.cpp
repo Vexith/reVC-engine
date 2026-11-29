@@ -1,4 +1,5 @@
 #include "common.h"
+#include <alloca.h>
 #include "crossplatform.h"
 #include "FileMgr.h"
 

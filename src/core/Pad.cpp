@@ -45,6 +45,51 @@
 #ifdef GTA_PS2
 #include <tamtypes.h>
 #include "libpad.h"
+
+typedef uint128 u_long128;
+#define scePadDmaBufferMax 16
+#define scePadInit padInit
+#define scePadPortOpen(port, slot, buf) padPortOpen(port, slot, (char*)(buf))
+#define scePadPortClose padPortClose
+#define scePadRead(port, slot, data) padRead(port, slot, (struct padButtonStatus*)(data))
+
+#define scePadGetState padGetState
+#define scePadStateStable PAD_STATE_STABLE
+#define scePadStateFindCTP1 PAD_STATE_FINDCTP1
+#define scePadStateExecCmd PAD_STATE_EXECCMD
+#define scePadStateError PAD_STATE_ERROR
+#define scePadStateDiscon PAD_STATE_DISCONN
+#define scePadInfoMode padInfoMode
+#define InfoModeCurID PAD_MODECURID
+#define InfoModeCurExID PAD_MODECUREXID
+#define InfoModeIdTable PAD_MODETABLE
+#define scePadSetMainMode padSetMainMode
+#define scePadGetReqState padGetReqState
+#define scePadReqStateFaild PAD_RSTAT_FAILED
+#define scePadReqStateComplete PAD_RSTAT_COMPLETE
+#define scePadInfoPressMode padInfoPressMode
+#define scePadEnterPressMode padEnterPressMode
+#define scePadInfoAct padInfoAct
+#define scePadSetActAlign padSetActAlign
+#define scePadSetActDirect padSetActDirect
+
+#define SCE_PADstart   PAD_START
+#define SCE_PADselect  PAD_SELECT
+#define SCE_PADi       PAD_L3
+#define SCE_PADj       PAD_R3
+#define SCE_PADLup     PAD_UP
+#define SCE_PADLdown   PAD_DOWN
+#define SCE_PADLleft   PAD_LEFT
+#define SCE_PADLright  PAD_RIGHT
+#define SCE_PADRup     PAD_TRIANGLE
+#define SCE_PADRdown   PAD_CROSS
+#define SCE_PADRleft   PAD_SQUARE
+#define SCE_PADRright  PAD_CIRCLE
+#define SCE_PADL1      PAD_L1
+#define SCE_PADL2      PAD_L2
+#define SCE_PADR1      PAD_R1
+#define SCE_PADR2      PAD_R2
+
 #endif
 
 CPad Pads[MAX_PADS];

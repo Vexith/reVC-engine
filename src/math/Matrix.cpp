@@ -412,7 +412,7 @@ CMatrix::Rotate(float x, float y, float z)
 CMatrix &
 CMatrix::operator*=(CMatrix const &rhs)
 {
-#ifdef GTA_PS2
+#if 0
 	// TODO(PS2) don't trash fields
 	__asm__ __volatile__("\n\
 		.set noreorder\n\
@@ -466,7 +466,7 @@ CMatrix
 operator*(const CMatrix &m1, const CMatrix &m2)
 {
 	CMatrix out;
-#ifdef GTA_PS2
+#if 0
 	// TODO(PS2) don't trash fields
 	__asm__ __volatile__("\n\
 		.set noreorder\n\
@@ -517,7 +517,7 @@ operator*(const CMatrix &m1, const CMatrix &m2)
 CMatrix &
 Invert(const CMatrix &src, CMatrix &dst)
 {
-#ifdef GTA_PS2
+#if 0
 	// TODO(PS2) don't trash fields
 	__asm__ __volatile__("\n\
 		.set noreorder\n\

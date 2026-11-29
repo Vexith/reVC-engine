@@ -1,9 +1,14 @@
 find_package(Threads REQUIRED)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 
-file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc")
+file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.c" "*.h" "*.rc")
 if (PS2)
   file(GLOB_RECURSE PS2_EXCLUDE_SRCS
+  	"${CMAKE_CURRENT_SOURCE_DIR}/build-ps2"
+  	"${CMAKE_CURRENT_SOURCE_DIR}/core/main.cpp"
+  	"${CMAKE_CURRENT_SOURCE_DIR}/core/CdStream_ee.cpp"
+  	"${CMAKE_CURRENT_SOURCE_DIR}/core/CdStream_win.cpp"
+  	"${CMAKE_CURRENT_SOURCE_DIR}/save/GenericGameStorage.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/audio/eax/*"
 	"${CMAKE_CURRENT_SOURCE_DIR}/audio/oal/*"
 	"${CMAKE_CURRENT_SOURCE_DIR}/skel/win/*"

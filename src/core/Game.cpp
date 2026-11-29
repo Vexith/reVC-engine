@@ -297,7 +297,7 @@ void CGame::ShutdownRenderWare(void)
 	CFont::Shutdown();
 	
 	for ( int32 i = 0; i < NUMPLAYERS; i++ )
-		CWorld::Players[i].DeletePlayerSkin();
+		//CWorld::Players[i].DeletePlayerSkin();
 
 	CPlayerSkin::Shutdown();
 	
@@ -410,7 +410,7 @@ bool CGame::Initialise(const char* datFile)
 	POP_MEMID();
 
 #ifdef GTA_PS2
-	CDma::SyncChannel(0, true);
+	//CDma::SyncChannel(0, true);
 #endif
 
 	CGameLogic::InitAtStartOfGame();
@@ -472,7 +472,7 @@ bool CGame::Initialise(const char* datFile)
 	ThePaths.PreparePathData();
 	for (int i = 0; i < NUMPLAYERS; i++)
 		CWorld::Players[i].Clear();
-	CWorld::Players[0].LoadPlayerSkin();
+	//CWorld::Players[0].LoadPlayerSkin();
 	TestModelIndices();
 
 	LoadingScreen("Loading the Game", "Setup water", nil);
@@ -603,7 +603,7 @@ bool CGame::ShutDown(void)
 	CScriptPaths::Shutdown();
 	CWaterCreatures::RemoveAll();
 	CSpecialFX::Shutdown();
-	CGarages::Shutdown();
+	//CGarages::Shutdown();
 	CMovingThings::Shutdown();
 	gPhoneInfo.Shutdown();
 	CWeapon::ShutdownWeapons();
@@ -775,7 +775,7 @@ void CGame::InitialiseWhenRestarting(void)
 	
 	CTimer::Initialise();
 	CSprite2d::SetRecipNearClip();
-
+	#ifndef PS2_MENU
 	if (b_FoundRecentSavedGameWantToLoad || FrontEndMenuManager.m_bWantToLoad)
 	{
 		LoadSplash("splash1");
@@ -835,7 +835,7 @@ void CGame::InitialiseWhenRestarting(void)
 		FrontEndMenuManager.ProcessDialogTimer();
 #endif
 	}
-	
+	#endif
 	CTimer::Update();
 	
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
@@ -967,7 +967,7 @@ void CGame::Process(void)
 		}
 	}
 #ifdef GTA_PS2
-	CMemCheck::DoTest();
+	//CMemCheck::DoTest();
 #endif
 }
 
@@ -1331,7 +1331,7 @@ void CGame::ProcessTidyUpMemory(void)
 	anim->MoveMemory(true);
 #endif
 }
-
+#ifndef PS2_MENU
 void
 CGame::InitAfterFocusLoss()
 {
@@ -1341,7 +1341,7 @@ CGame::InitAfterFocusLoss()
 	if (!FrontEndMenuManager.m_bGameNotLoaded && !FrontEndMenuManager.m_bMenuActive)
 		FrontEndMenuManager.m_bStartUpFrontEndRequested = true;
 }
-
+#endif
 bool
 CGame::CanSeeWaterFromCurrArea(void)
 {

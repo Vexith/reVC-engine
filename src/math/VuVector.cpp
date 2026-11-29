@@ -4,7 +4,7 @@
 float
 CVuVector::MagnitudeSqr(void) const
 {
-#ifdef GTA_PS2
+#if 0
 	float ret;
 	__asm__ __volatile__("\n\
 		lwc1	$f2,0(%1)\n\
@@ -22,7 +22,7 @@ CVuVector::MagnitudeSqr(void) const
 
 void TransformPoint(CVuVector &out, const CMatrix &mat, const CVuVector &in)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2    vf01,0x0(%2)\n\
 		lqc2    vf02,0x0(%1)\n\
@@ -42,7 +42,7 @@ void TransformPoint(CVuVector &out, const CMatrix &mat, const CVuVector &in)
 
 void TransformPoint(CVuVector &out, const CMatrix &mat, const RwV3d &in)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		ldr	$8,0x0(%2)\n\
 		ldl	$8,0x7(%2)\n\
@@ -67,7 +67,7 @@ void TransformPoint(CVuVector &out, const CMatrix &mat, const RwV3d &in)
 
 void TransformPoints(CVuVector *out, int n, const CMatrix &mat, const RwV3d *in, int stride)
 {
-#ifdef GTA_PS2
+#if 0
 if(n == 0) return;		// TODO(PS2): this shouldn't happen
 	__asm__ __volatile__("\n\
 		paddub	$3,%4,$0\n\
@@ -107,7 +107,7 @@ if(n == 0) return;		// TODO(PS2): this shouldn't happen
 
 void TransformPoints(CVuVector *out, int n, const CMatrix &mat, const CVuVector *in)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2    vf02,0x0(%2)\n\
 		lqc2    vf03,0x10(%2)\n\

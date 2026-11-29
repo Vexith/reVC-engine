@@ -38,6 +38,11 @@
 #include "Frontend.h"
 #include "VarConsole.h"
 
+#ifdef PS2_MENU
+#define ISLAND_LOADING_IS(p) 
+#define ISLAND_LOADING_ISNT(p)
+#endif
+
 bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
 int32 CStreaming::ms_numModelsRequested;

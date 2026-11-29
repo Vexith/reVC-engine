@@ -362,8 +362,10 @@ GenericLoad()
 	assert(buf - work_buff == SIZE_OF_SIMPLEVARS);
 #ifdef MISSION_REPLAY
 	WaitForSave = 0;
+	#ifndef PS2_MENU
 	if (FrontEndMenuManager.m_nCurrSaveSlot == PAUSE_SAVE_SLOT && qs == 3)
 		WaitForMissionActivate = CTimer::GetTimeInMilliseconds() + 2000;
+	#endif
 #endif
 	ReadDataFromBlock("Loading Scripts \n", CTheScripts::LoadAllScripts);
 

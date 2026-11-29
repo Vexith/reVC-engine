@@ -1820,7 +1820,7 @@ CBike::ProcessControlInputs(uint8 pad)
 		bIsHandbrakeOn = !!CPad::GetPad(pad)->GetHandBrake();
 
 	// Steer left/right
-#ifdef FIX_BUGS
+#ifdef GTA_PC_CONTROLS
 	if(CCamera::m_bUseMouse3rdPerson && !CVehicle::m_bDisableMouseSteering){
 		if(CPad::GetPad(pad)->GetMouseX() != 0.0f){
 			m_fSteerInput += fMouseSteerSens*CPad::GetPad(pad)->GetMouseX();

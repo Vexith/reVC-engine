@@ -42,6 +42,88 @@
 #include "Zones.h"
 #include "Frontend_PS2.h"
 
+#define BlurOn CMBlur::BlurOn
+#define sceScfGetLocalTimefromRTC(rtc) sceCdReadClock(rtc)
+
+#define sceMcInit() mcInit(MC_TYPE_MC)
+#define sceMcGetInfo mcGetInfo
+#define sceMcOpen mcOpen
+#define sceMcClose mcClose
+#define sceMcRead mcRead
+#define sceMcWrite mcWrite
+#define sceMcFlush mcFlush
+#define sceMcSeek mcSeek
+#define sceMcDelete mcDelete
+#define sceMcFormat mcFormat
+#define sceMcUnformat mcUnformat
+#define sceMcGetDir mcGetDir
+#define sceMcChdir mcChdir
+#define sceMcSetFileInfo mcSetFileInfo
+#define sceMcGetEntSpace mcGetEntSpace
+#define sceMcSync mcSync
+#define BgColor bgCol
+#define LightDir lightDir
+#define LightColor lightCol
+
+#define sceMcResSucceed 0
+#define sceMcResChangedCard -2
+#define sceMcResNoFormat -3
+#define sceMcResFullDevice -4
+#define sceMcResNoEntry -5
+#define sceMcResDeniedPermit -6
+#define sceMcResNotEmpty -7
+#define sceMcResUpLimitHandle -8
+#define sceMcResFailReplace -9
+
+#define Ambient lightAmbient
+#define OffsLF nlOffset
+#define TransRate trans
+#define TitleName title
+#define FnameView view
+#define FnameCopy copy
+#define FnameDel del
+#define Head head
+#define SCE_RDONLY 0x0001
+#define SCE_RDWR   0x0003
+#define SCE_CREAT  0x0200
+
+#define sceMcFuncNoCardInfo 1
+#define sceMcFuncNoOpen 2
+#define sceMcFuncNoClose 3
+#define sceMcFuncNoSeek 4
+#define sceMcFuncNoRead 5
+#define sceMcFuncNoWrite 6
+#define sceMcFuncNoFlush 10
+#define sceMcFuncNoMkdir 11
+#define sceMcFuncNoChdir 12
+#define sceMcFuncNoGetDir 13
+#define sceMcFuncNoFileInfo 14
+#define sceMcFuncNoDelete 15
+#define sceMcFuncNoFormat 16
+#define sceMcFuncNoUnformat 17
+#define sceMcFuncNoEntSpace 18
+#define sceMcFileInfoCreate 0x01
+#define sceMcFileAttrReadable 0x0001
+#define sceMcFileAttrWriteable 0x0002
+#define sceMcFileAttrExecutable 0x0004
+#define sceMcFileAttrDupProhibit 0x0008
+#define sceMcFileAttrSubdir 0x0020
+#define sceMcFileAttrClosed 0x0080
+#define sceMcFileAttrPDAExec 0x0800
+#define sceMcFileAttrPS1 0x1000
+#define sceMcFileAttrHidden 0x2000
+#define sceMcIniSucceed 0
+#define sceMcMkdir mcMkDir
+#define sceMcFuncNoChDir 12
+#define sceMcIconSys mcIcon
+#define sceVu0IVECTOR iconIVECTOR
+#define sceVu0FVECTOR iconFVECTOR
+#define LEVEL_INDUSTRIAL LEVEL_BEACH
+#define LEVEL_COMMERCIAL LEVEL_MAINLAND
+#define LEVEL_SUBURBAN LEVEL_GENERIC
+
+
+
 CMemoryCard TheMemoryCard;
 
 char icon_one[16] = "slime1.ico";
@@ -320,7 +402,7 @@ CMemoryCard::RestoreForStartLoad(void)
 	CCollision::SortOutCollisionAfterLoad();
 	CStreaming::RequestBigBuildings(CGame::currLevel);
 	CStreaming::LoadAllRequestedModels(false);
-	CStreaming::HaveAllBigBuildingsLoaded(CGame::currLevel);
+	//CStreaming::HaveAllBigBuildingsLoaded(CGame::currLevel);
 	CGame::TidyUpMemory(true, false);
 	
 	CloseMemCardFile(file);
@@ -1915,7 +1997,7 @@ CMemoryCard::DoHackRoundSTUPIDSonyDateTimeStuff(int32 port, char *filename)
 	
 	#undef ROUNDHACK
 	
-	while ( sceMcSetFileInfo(port, 0, filename, (char *)&info, sceMcFileInfoCreate) != sceMcResSucceed )
+	while ( sceMcSetFileInfo(port, 0, filename, (const sceMcTblGetDir *)&info, sceMcFileInfoCreate) != sceMcResSucceed )
 		;
 	
 	sceMcSync(0, &cmd, &result);

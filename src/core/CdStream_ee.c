@@ -2,7 +2,7 @@
 #ifdef GTA_PS2
 #include <stdio.h>
 #include <stdlib.h>
-#include <sif.h>
+#include <sifcmd.h>
 #include <sifrpc.h>
 
 #include "CdStream.h"

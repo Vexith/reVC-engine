@@ -4,7 +4,7 @@
 CQuaternion&
 CQuaternion::operator=(CQuaternion const &rhs)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lq	$8,(%1)\n\
 		sq	$8,(%0)\n\
@@ -22,7 +22,7 @@ CQuaternion::operator=(CQuaternion const &rhs)
 const CQuaternion &
 CQuaternion::operator+=(CQuaternion const &right)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2	vf01,(%0)\n\
 		lqc2	vf02,(%1)\n\
@@ -42,7 +42,7 @@ CQuaternion::operator+=(CQuaternion const &right)
 const CQuaternion &
 CQuaternion::operator-=(CQuaternion const &right)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2	vf01,(%0)\n\
 		lqc2	vf02,(%1)\n\
@@ -62,7 +62,7 @@ CQuaternion::operator-=(CQuaternion const &right)
 void
 CQuaternion::Scale(float s)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2	vf01,(%0)\n\
 		mfc1	$8,%1\n\
@@ -82,7 +82,7 @@ CQuaternion::Scale(float s)
 void
 CQuaternion::Copy(const CQuaternion &q)
 {
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lq	$8,(%1)\n\
 		sq	$8,(%0)\n\
@@ -98,7 +98,7 @@ CQuaternion::Copy(const CQuaternion &q)
 
 CQuaternion&
 CQuaternion::Invert(void){
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2	vf01,(%0)\n\
 		vsub.xyz	vf01,vf00,vf01\n\
@@ -138,7 +138,7 @@ CQuaternion::Slerp(const CQuaternion &q1, const CQuaternion &q2, float theta, fl
 			w1 = Sin((1.0f - t) * theta) * invSin;
 			w2 = Sin(t * theta) * invSin;
 		}
-#ifdef GTA_PS2
+#if 0
 	__asm__ __volatile__("\n\
 		lqc2	vf01,(%1)\n\
 		lqc2	vf02,(%2)\n\

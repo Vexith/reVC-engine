@@ -193,7 +193,7 @@ CustomFrontendOptionsPopulate(void)
 }
 #endif
 
-#ifdef LOAD_INI_SETTINGS
+#if defined(LOAD_INI_SETTINGS) && defined(GTA_PC_CONTROLS)
 #define MINI_CASE_SENSITIVE
 #include "ini.h"
 

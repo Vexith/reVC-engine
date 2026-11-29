@@ -71,9 +71,11 @@ CText::Load(void)
 	case CMenuManager::LANGUAGE_JAPANESE:
 		sprintf(filename, "JAPANESE.GXT");
 		break;
+	#ifndef PS2_MENU
 	case CMenuManager::LANGUAGE_PORTUGUESE:
 		sprintf(filename, "PORTUGUESE.GXT");
 		break;
+	#endif
 #endif
 	}
 
@@ -278,9 +280,11 @@ CText::LoadMissionText(char *MissionTableName)
 	case CMenuManager::LANGUAGE_JAPANESE:
 		sprintf(filename, "JAPANESE.GXT");
 		break;
+	#ifndef PS2_MENU
 	case CMenuManager::LANGUAGE_PORTUGUESE:
 		sprintf(filename, "PORTUGUESE.GXT");
 		break;
+	#endif
 #endif
 	}
 	CTimer::Suspend();

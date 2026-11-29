@@ -33,7 +33,7 @@ int CdStreamGetStatus(int channel);
 int CdStreamGetLastPosn(void);
 int CdStreamSync(int channel);
 
-#ifndef GTA_PS2
+#if 1
 typedef struct Queue Queue;
 struct Queue
 {

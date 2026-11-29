@@ -96,9 +96,10 @@ void tbDisplay()
 	sprintf(temp, "FPS: %.2f", Diag_GetFPS());
 	AsciiToUnicode(temp, wtemp);
 	CFont::SetColor(CRGBA(255, 255, 255, 255));
+	#ifndef PS2_MENU
 	if (!CMenuManager::m_PrefsMarketing || !CMenuManager::m_PrefsDisableTutorials) {
 		CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH), RsGlobal.maximumHeight * (4.0f / DEFAULT_SCREEN_HEIGHT), wtemp);
-
+	
 #ifndef FINAL
 		// Timers output (my own implementation)
 		for (uint32 i = 0; i < TimerBar.count; i++) {
@@ -114,8 +115,8 @@ void tbDisplay()
 		AsciiToUnicode(temp, wtemp);
 
 		CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH), RsGlobal.maximumHeight * ((8.0f * (TimerBar.count + 4)) / DEFAULT_SCREEN_HEIGHT), wtemp);
+		#endif
 #endif // FRAMETIME
 #endif // !FINAL
 	}
-}
 #endif // !MASTER

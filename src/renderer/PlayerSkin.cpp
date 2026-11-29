@@ -125,7 +125,9 @@ CPlayerSkin::BeginFrontendSkinEdit(void)
 {
 	LoadPlayerDff();
 	RpClumpForAllAtomics(gpPlayerClump, CClumpModelInfo::SetAtomicRendererCB, (void*)CVisibilityPlugins::RenderPlayerCB);
+	#ifndef GTA_PS2
 	CWorld::Players[0].LoadPlayerSkin();
+	#endif
 	gOldFov = CDraw::GetFOV();
 	CDraw::SetFOV(30.0f);
 }

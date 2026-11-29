@@ -26,11 +26,14 @@
 #include "MemoryCard.h"
 
 #define CRect_SZ(x, y, w, h) CRect(x, y, x+w, y+h)
+
 #define BlurOn CMBlur::BlurOn
 #define SOUND_FRONTEND_MENU_NAVIGATION SOUND_FRONTEND_HIGHLIGHT_OPTION
 #define SOUND_FRONTEND_MENU_NEW_PAGE SOUND_FRONTEND_ENTER_OR_ADJUST
 #define SOUND_FRONTEND_MENU_SETTING_CHANGE SOUND_FRONTEND_ENTER_OR_ADJUST
-
+#define SOUND_FRONTEND_MENU_BACK SOUND_FRONTEND_BACK
+#define SOUND_FRONTEND_MONO SOUND_FRONTEND_ENTER_OR_ADJUST
+#define SOUND_FRONTEND_STEREO SOUND_FRONTEND_ENTER_OR_ADJUST
 
 wchar MemoryCard_FileNames[8][100+1];
 CMenuManager FrontEndMenuManager;
@@ -1187,10 +1190,10 @@ CMenuManager::InitialiseMenuContents(void)
 
 		STAT_LINE("KGS_EXP", &CStats::KgsOfExplosivesUsed, 0, nil);
 
-		if (CStats::LongestFlightInDodo > 0)
-			STAT_LINE("FEST_LF", &CStats::LongestFlightInDodo, 0, nil);
+		//if (CStats::LongestFlightInDodo > 0)
+		//	STAT_LINE("FEST_LF", &CStats::LongestFlightInDodo, 0, nil);
 
-		STAT_LINE("CAR_CRU", &CStats::CarsCrushed, 0, nil);
+		//STAT_LINE("CAR_CRU", &CStats::CarsCrushed, 0, nil);
 
 		if (CStats::HighestScores[0] > 0)
 		{
@@ -1223,7 +1226,7 @@ CMenuManager::InitialiseMenuContents(void)
 		STAT_LINE("DISTBOM", &CStats::DistanceTravelledByBoat, 0, nil);
 		STAT_LINE("DISTGOM", &CStats::DistanceTravelledByGolfCart, 0, nil);
 		STAT_LINE("DISTHEM", &CStats::DistanceTravelledByHelicoptor, 0, nil);
-		STAT_LINE("MMRAIN", &CStats::mmRain, 0, nil);
+		//STAT_LINE("MMRAIN", &CStats::mmRain, 0, nil);
 		nTemp = (int32)CStats::MaximumJumpDistance;
 		STAT_LINE("MXCARDM", &nTemp, 0, nil);
 		nTemp = (int32)CStats::MaximumJumpHeight;

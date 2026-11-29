@@ -1,4 +1,5 @@
 #include "common.h"
+#ifndef GTA_PS2
 #include "Pad.h"
 #include "ControllerConfig.h"
 #include "Frontend.h"
@@ -829,3 +830,4 @@ AttachInputDevices(void)
 
 	return TRUE;
 }
+#endif

@@ -139,6 +139,12 @@ public:
 	bool m_bWantToUpdateContent;
 	bool m_bMenuActive;
 	bool m_bActivateSaveMenu;
+	bool m_bMenuMapActive;
+	bool m_PrefsShowHud = true;
+	int8 m_PrefsRadarMode;
+	float m_fMapCenterX;
+	float m_fMapCenterY;
+	float m_fMapSize;
 	bool m_bWantToRestart;
 	//char field_38; //unused ?
 	bool m_bRenderGameInMenu;

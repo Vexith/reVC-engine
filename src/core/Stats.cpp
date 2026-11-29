@@ -1,5 +1,5 @@
 #include "common.h"
-
+#include "Timer.h"
 #include "Stats.h"
 #include "Text.h"
 #include "World.h"
@@ -1342,9 +1342,11 @@ CStats::ConstructStatLine(int rowIdx)
 			case WAVE:
 				TEXT_ON_RIGHT(TheText.Get("FEA_FM8"));
 				break;
+			#ifdef GTA_PC
 			case USERTRACK:
 				TEXT_ON_RIGHT(TheText.Get("FEA_MP3"));
 				break;
+			#endif
 			default:
 				TEXT_ON_RIGHT(TheText.Get("FEA_FM8")); // heh
 				break;
@@ -1355,7 +1357,7 @@ CStats::ConstructStatLine(int rowIdx)
 		float leastListenTime = FavoriteRadioStationList[0];
 		int leastListenedRadio = 0;
 		for (int i = 0; i < NUM_RADIOS; i++) {
-#ifdef FIX_BUGS
+#ifdef GTA_PC
 			if (!DMAudio.IsMP3RadioChannelAvailable() && i == USERTRACK)
 				continue;
 #endif
@@ -1397,9 +1399,11 @@ CStats::ConstructStatLine(int rowIdx)
 			case WAVE:
 				TEXT_ON_RIGHT(TheText.Get("FEA_FM8"));
 				break;
+			#ifdef GTA_PC
 			case USERTRACK:
 				TEXT_ON_RIGHT(TheText.Get("FEA_MP3"));
 				break;
+			#endif
 			default:
 				TEXT_ON_RIGHT(TheText.Get("FEA_FM8")); // heh
 				break;
