@@ -1,21 +1,26 @@
 #ifndef _WIN32
 #include "common.h"
-#ifdef GTA_PC || GTA_MOBILE
+#if defined(GTA_PC) || defined(GTA_MOBILE) || defined(PS2)
 #include "crossplatform.h"
 #include <signal.h>
 #include <pthread.h>
 #ifndef ANDROID
 #include <semaphore.h>
+#ifndef SEM_FAILED
+#define SEM_FAILED ((sem_t *)-1)
+#endif
 #endif
 #include <sys/types.h>
 #include <unistd.h>
 #include <sys/time.h>
-#ifndef ANDROID
+#if !defined(ANDROID) && !defined(PS2)
 #include <sys/statvfs.h>
+#ifndef PS2
 #else
 #include "AndroidMain.h"
 #include <sys/vfs.h>
 #define statvfs statfs
+#endif
 #endif
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -222,6 +227,7 @@ CdStreamInitThread(void)
 void
 CdStreamInit(int32 numChannels)
 {
+	#ifndef PS2
 	struct statvfs fsInfo;
 #if defined ANDROID
 	char imgPath[MAX_PATH];
@@ -246,6 +252,7 @@ CdStreamInit(int32 numChannels)
 		ASSERT(0);
 		return;
 	}
+	#endif
 #if defined ANDROID
 	_gdwCdStreamFlags = O_RDONLY;
 #elif defined __linux__
@@ -261,7 +268,11 @@ CdStreamInit(int32 numChannels)
 		debug("Using no buffered loading for streaming\n");
 	}
 */
+	#ifndef PS2
 	void *pBuffer = (void *)RwMallocAlign(CDSTREAM_SECTOR_SIZE, (RwUInt32)fsInfo.f_bsize);
+	#else
+	void *pBuffer = (void *)RwMallocAlign(CDSTREAM_SECTOR_SIZE, CDSTREAM_SECTOR_SIZE);
+	#endif
 	ASSERT( pBuffer != nil );
 
 	gNumImages = 0;

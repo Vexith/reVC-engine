@@ -5,10 +5,8 @@ file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.c" "*.h" "*.rc")
 if (PS2)
   file(GLOB_RECURSE PS2_EXCLUDE_SRCS
   	"${CMAKE_CURRENT_SOURCE_DIR}/build-ps2"
-  	"${CMAKE_CURRENT_SOURCE_DIR}/core/main.cpp"
   	"${CMAKE_CURRENT_SOURCE_DIR}/core/CdStream_ee.c"
   	"${CMAKE_CURRENT_SOURCE_DIR}/core/CdStream_win.cpp"
-  	"${CMAKE_CURRENT_SOURCE_DIR}/save/GenericGameStorage.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/audio/eax/*"
 	"${CMAKE_CURRENT_SOURCE_DIR}/audio/oal/*"
 	"${CMAKE_CURRENT_SOURCE_DIR}/skel/win/*"
@@ -143,10 +141,10 @@ if(NOT PS2)
 	)
 endif()
 if(PS2)
-    target_compile_definitions(${EXECUTABLE} PRIVATE PS2 RW_PS2 _GNU_SOURCE)
+    target_compile_definitions(${EXECUTABLE} PRIVATE PS2 RW_PS2 _GNU_SOURCE PS2_MENU)
     target_compile_options(${EXECUTABLE} PRIVATE -fpermissive)
     target_link_libraries(${EXECUTABLE} PRIVATE
-	-lkernel -lpad -ldma -lpacket2 -lgraph -ldraw -laudsrv
+	-lkernel -lpad -ldma -lpacket2 -lgraph -ldraw -laudsrv -lmc
     )
 endif()
 if(${PROJECT}_WITH_OPUS)

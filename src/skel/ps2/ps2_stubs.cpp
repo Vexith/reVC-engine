@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
+#include <ctime>
 
 #include "common.h"
 #include "platform.h"
@@ -11,8 +12,8 @@
 #include "Pad.h"
 #include "DMAudio.h"
 #include "Renderer.h"
-#include "WorldRender.h"
-#include "CustomPipes.h"
+#include "World.h"
+#include "custompipes.h"
 
 
 // global variables on main.cpp
@@ -27,15 +28,16 @@ RwBool psInstallFileSystem(void) { return TRUE; }
 RwBool psNativeTextureSupport(void) { return TRUE; }
 RwMemoryFunctions *psGetMemoryFunctions(void) { return NULL; }
 void psMouseSetPos(RwV2d *pos) {}
+RwBool AttachInputDevices(void) { return TRUE; }
 RwImage *psGrabScreen(RwCamera *camera) { return NULL; }
-const char *_psGetUserFIlesFolder(void) { return "mc0:/"; }
+const char *_psGetUserFilesFolder(void) { return "mc0:/"; }
 
-RwUInt32 psTimer(void) {
-   return (RwUInt32)(clock() * 1000 / CLOCKS_PER_SEC);
+double psTimer(void) {
+   return (double)(clock() * 1000 / CLOCKS_PER_SEC);
 }
 
-RwCamera *psCameraBeginUpdate(RwCamera *camera) {
-   return RwCameraBeginUpdate(camera);
+RwBool psCameraBeginUpdate(RwCamera *camera) {
+   return RwCameraBeginUpdate(camera) != NULL;
 }
 
 void psCameraShowRaster(RwCamera *camera) {
@@ -49,19 +51,27 @@ void CreateTxdImageForVideoCard(void) {}
 
 // stubs
 void CPad::FixPadsAfterSave(void) {}
-bool cDMAudio::IsAudioIntialised(void) { return false; }
+bool8 cDMAudio::IsAudioInitialised(void) { return false; }
+void cDMAudio::ReleaseDigitalHandle(void) {}
 void cDMAudio::ReacquireDigitalHandle(void) {}
 
-int WorldRender::numBlendInsts = 0;
-void WorldRender::AtomicFirstPass(RpAtomic *atomic, int pass) {}
-void WorldRender::RenderBlendPass(int pass) {}
-bool WorldRender::AtomicFullyTransparent(RpAtomic *atomic, int pass, int alpha) { return false; }
+namespace WorldRender {
+   int numBlendInsts[3] = {0, 0, 0};
+   void AtomicFirstPass(RpAtomic *atomic, int pass) {}
+   void RenderBlendPass(int pass) {}
+   void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) {}
+}
 
-void CustomPipes::CreateVehiclePipe(void) {}
-void CustomPipes::DestroyVehiclePipe(void) {}
-void CustomPipes::DestroyWorldPipe(void) {}
-void CustomPipes::DestroyGlossPipe(void) {}
-void CustomPipes::DestroyRimLightPipes(void) {}
+namespace CustomPipes {
+   void CreateVehiclePipe(void) {}
+   void DestroyVehiclePipe(void) {}
+   void DestroyWorldPipe(void) {}
+   void DestroyGlossPipe(void) {}
+   void DestroyRimLightPipes(void) {}
+   void CreateWorldPipe(void) {}
+   void CreateGlossPipe(void) {}
+   void CreateRimLightPipes(void) {}
+}
 
 // posix stubs
 extern "C" {
@@ -70,6 +80,4 @@ char *realpath(const char *path, char *resolved_path) {
    if (resolved_path && path) strncpy(resolved_path, path, 255);
    return resolved_path;
 }
-
-void flushStream(void) {}
 }

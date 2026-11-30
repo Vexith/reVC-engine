@@ -2289,8 +2289,11 @@ void PlayIntroMPEGs()
 #endif
 }
 
-int
-main(int argc, char *argv[])
+#ifdef PS2
+int reVC_main(int argc, char *argv[])
+#else
+int main(int argc, char *argv[])
+#endif
 {
 #ifdef __MWERKS__
 	mwInit(); // metrowerks initialisation

@@ -815,3 +815,4 @@ RenderIndexedPrimitive_UV2(RwPrimitiveType primType, Im2DVertexUV2 *vertices, Rw
 #endif
 
 #endif
+

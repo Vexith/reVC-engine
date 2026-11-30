@@ -134,13 +134,14 @@ char TheGameRootDirectory[64] = "/BESLES-50330GTA30000";
 
 #define ReadDataFromBufferPointer(buf, to) memcpy(&to, buf, sizeof(to)); buf += align4bytes(sizeof(to));
 #define WriteDataToBufferPointer(buf, from) memcpy(buf, &from, sizeof(from)); buf += align4bytes(sizeof(from));
-	
+
+#ifndef PS2
 static int
 align4bytes(int32 size)
 {
 	return (size + 3) & 0xFFFFFFFC;
 }
-
+#endif
 unsigned short ascii_table[3][2] =
 {
 	{ 0x824F, 0x30 }, /* 0-9  */
@@ -1699,7 +1700,7 @@ CMemoryCard::WritetoMemCard(int32 file, void *buff, int32 size)
 	return s;
 #endif
 }
-
+#ifndef PS2
 static inline void
 MakeSpaceForSizeInBufferPointer(uint8 *&presize, uint8 *&buf, uint8 *&postsize)
 {
@@ -1716,7 +1717,8 @@ CopySizeAndPreparePointer(uint8 *&buf, uint8 *&postbuf, uint8 *&postbuf2, uint32
 	postbuf2 += size;
 	postbuf = postbuf2;
 }
-
+#endif
+#endif
 bool
 CMemoryCard::SaveGame(void)
 {
@@ -3163,4 +3165,4 @@ CMemoryCard::DoClassSaveRoutine(int32 file, uint8 *data, uint32 size)
 	return nError;
 }
 
-#endif
+
