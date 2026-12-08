@@ -42,6 +42,18 @@ static myFILE myfiles[NUMFILES];
 // Case-insensitivity on linux (from https://github.com/OneSadCookie/fcaseopen)
 void mychdir(char const *path)
 {
+#if defined(PS2)
+ 	if (!path || path[0] == '\0')
+ 		return;
+ 	if (strchr(path, ':') == NULL) {
+ 		char ps2path[256];
+ 		snprintf(ps2path, sizeof(ps2path), "host:%s", path);
+ 		chdir(ps2path);
+ 	} else {
+ 		chdir(path);
+ 	}
+ 	return;
+ #endif
 #if defined(ANDROID)
 	if(!path) {
         return;
@@ -222,7 +234,25 @@ myfopen(const char *filename, const char *mode)
 	   CFileMgr::ResolveBundledGameFile(filename, bundledPath, sizeof(bundledPath)))
 		openPath = bundledPath;
 #endif
-
+#ifdef PS2
+	static char ps2FullPath[512];
+	if (openPath && strchr(openPath, ':') == NULL) {
+		char cwd[256];
+		if (_getcwd(cwd, sizeof(cwd)) != NULL && strchr(cwd, ':') != NULL) {
+			snprintf(ps2FullPath, sizeof(ps2FullPath), "%s/%s", cwd, openPath);
+		} else {
+			snprintf(ps2FullPath, sizeof(ps2FullPath), "host:%s", openPath);
+		}
+		openPath = ps2FullPath;
+	}
+	if (openPath == ps2FullPath) {
+		for (char *s = ps2FullPath; *s; s++) {
+			if (*s == '\\') *s = '/';
+		}
+	}
+	printf("myfopen: %s (%s)\n", openPath, mode);
+	fflush(stdout);
+#endif
 	for(fd = 1; fd < NUMFILES; fd++)
 		if(myfiles[fd].file == nil)
 			goto found;
@@ -500,6 +530,8 @@ CFileMgr::LoadFile(const char *file, uint8 *buf, int maxlen, const char *mode)
 int
 CFileMgr::OpenFile(const char *file, const char *mode)
 {
+	printf("OpenFile: %s\n", file);
+	fflush(stdout);
 	debug("CFileMgr::OpenFile: %s", file);
 	return myfopen(file, mode);
 }
@@ -514,6 +546,7 @@ CFileMgr::OpenFileForWriting(const char *file)
 size_t
 CFileMgr::Read(int fd, char *buf, ssize_t len)
 {
+	if (!fd) return 0;
 	return myfread((void*)buf, 1, len, fd);
 }
 
@@ -526,6 +559,7 @@ CFileMgr::Write(int fd, const char *buf, ssize_t len)
 bool
 CFileMgr::Seek(int fd, int offset, int whence)
 {
+	if (!fd) return false;
 	return !!myfseek(fd, offset, whence);
 }
 

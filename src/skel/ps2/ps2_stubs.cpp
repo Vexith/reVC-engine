@@ -4,6 +4,10 @@
 #include <string.h>
 #include <malloc.h>
 #include <ctime>
+#include <dma.h>
+#include <gs_psm.h>
+#include <graph.h>
+#include <draw.h>
 
 #include "common.h"
 #include "platform.h"
@@ -23,7 +27,6 @@ uint32 _dwMemAvailPhys = 32 * 1024 * 1024;
 // skeleton ps2 functions
 RwBool psInitialize(void) { return TRUE; }
 void psTerminate(void) {}
-RwBool psSelectDevice(void) { return TRUE; }
 RwBool psInstallFileSystem(void) { return TRUE; }
 RwBool psNativeTextureSupport(void) { return TRUE; }
 RwMemoryFunctions *psGetMemoryFunctions(void) { return NULL; }
@@ -31,6 +34,39 @@ void psMouseSetPos(RwV2d *pos) {}
 RwBool AttachInputDevices(void) { return TRUE; }
 RwImage *psGrabScreen(RwCamera *camera) { return NULL; }
 const char *_psGetUserFilesFolder(void) { return "mc0:/"; }
+
+
+static framebuffer_t fb;
+static zbuffer_t zb;
+
+RwBool psSelectDevice(void) { 
+   RsGlobal.maximumWidth = 640;
+   RsGlobal.maximumHeight = 448;
+   
+   dma_channel_initialize(DMA_CHANNEL_GIF, NULL, 0);
+   dma_channel_fast_waits(DMA_CHANNEL_GIF);
+   
+   fb.width = 640;
+   fb.height = 448;
+   fb.mask = 0;
+   fb.psm = GS_PSM_32;
+   fb.address = graph_vram_allocate(fb.width, fb.height, fb.psm, GRAPH_ALIGN_PAGE);
+   
+   zb.enable = DRAW_ENABLE;
+   zb.mask = 0;
+   zb.method = ZTEST_METHOD_GREATER_EQUAL;
+   zb.zsm = GS_PSM_32;
+   zb.address = graph_vram_allocate(fb.width, fb.height, zb.zsm, GRAPH_ALIGN_PAGE);
+   
+   graph_initialize(fb.address, fb.width, fb.height, fb.psm, 0, 0);
+   graph_set_framebuffer_filtered(fb.address, fb.width, fb.psm, 0, 0);
+   graph_enable_output();
+   
+   RwEngineSetSubSystem(0);
+   RwEngineSetVideoMode(0);
+   return TRUE;
+}
+
 
 double psTimer(void) {
    return (double)(clock() * 1000 / CLOCKS_PER_SEC);
@@ -41,6 +77,7 @@ RwBool psCameraBeginUpdate(RwCamera *camera) {
 }
 
 void psCameraShowRaster(RwCamera *camera) {
+   graph_wait_vsync();
    RwCameraShowRaster(camera, NULL, 0);
 }
 

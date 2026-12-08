@@ -244,6 +244,9 @@ int _caserename(const char *old_filename, const char *new_filename)
 // Returned string should freed manually (if exists)
 char* casepath(char const* path, bool checkPathFirst)
 {
+#ifdef PS2
+    return nil;
+#endif
     if (checkPathFirst && access(path, F_OK) != -1) {
         // File path is correct
         return nil;

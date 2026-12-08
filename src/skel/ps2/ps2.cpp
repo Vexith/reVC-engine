@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "common.h"
 #include "platform.h"
@@ -29,5 +30,6 @@ void ps2_init_hardware() {
 
 int main(int argc, char *argv[]) {
     ps2_init_hardware();
+    chdir("host:");
     return reVC_main(argc, argv);
 }

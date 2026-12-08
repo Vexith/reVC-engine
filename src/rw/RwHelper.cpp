@@ -678,12 +678,12 @@ CameraCreate(RwInt32 width, RwInt32 height, RwBool zBuffer)
 	{
 		RwCameraSetFrame(camera, RwFrameCreate());
 		RwCameraSetRaster(camera,
-						  RwRasterCreate(0, 0, 0, rwRASTERTYPECAMERA));
+						  RwRasterCreate(width, height, 32, rwRASTERTYPECAMERA));
 
 		if (zBuffer)
 		{
 			RwCameraSetZRaster(camera,
-							   RwRasterCreate(0, 0, 0,
+							   RwRasterCreate(width, height, 16,
 											  rwRASTERTYPEZBUFFER));
 		}
 
