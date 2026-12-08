@@ -237,11 +237,19 @@ myfopen(const char *filename, const char *mode)
 #ifdef PS2
 	static char ps2FullPath[512];
 	if (openPath && strchr(openPath, ':') == NULL) {
+		const char *p = openPath;
+		while (*p == '/' || *p == '\\') p++;
 		char cwd[256];
 		if (_getcwd(cwd, sizeof(cwd)) != NULL && strchr(cwd, ':') != NULL) {
-			snprintf(ps2FullPath, sizeof(ps2FullPath), "%s/%s", cwd, openPath);
+			size_t len = strlen(cwd);
+			while (len > 0 && (cwd[len - 1] == '/' || cwd[len - 1] == '\\'))
+				cwd[--len] = '\0';
+			if (cwd[len - 1] == ':')
+				snprintf(ps2FullPath, sizeof(ps2FullPath), "%s%s", cwd, p);
+			else
+				snprintf(ps2FullPath, sizeof(ps2FullPath), "%s/%s", cwd, p);
 		} else {
-			snprintf(ps2FullPath, sizeof(ps2FullPath), "host:%s", openPath);
+			snprintf(ps2FullPath, sizeof(ps2FullPath), "host:%s", p);			
 		}
 		openPath = ps2FullPath;
 	}
