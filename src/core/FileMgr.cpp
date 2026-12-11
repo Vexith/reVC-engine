@@ -257,6 +257,9 @@ myfopen(const char *filename, const char *mode)
 		for (char *s = ps2FullPath; *s; s++) {
 			if (*s == '\\') *s = '/';
 		}
+		size_t l = strlen(ps2FullPath);
+		while (l > 0 && (ps2FullPath[l - 1] == '\r' || ps2FullPath[l - 1] == '\n' || ps2FullPath[l - 1] == ' '))
+			ps2FullPath[--l] = '\0';
 	}
 	printf("myfopen: %s (%s)\n", openPath, mode);
 	fflush(stdout);
@@ -277,6 +280,20 @@ found:
 	*p = '\0';
 	
 	myfiles[fd].file = fcaseopen(openPath, realmode);
+#ifdef PS2
+	if (myfiles[fd].file == nil && openPath == ps2FullPath) {
+		for (char *s = ps2FullPath + 5; *s; s++) {
+			if (*s >= 'a' && *s <= 'z') *s = *s - 'a' + 'A';
+		}
+		myfiles[fd].file = fcaseopen(openPath, realmode);
+	}
+	if (myfiles[fd].file == nil && openPath == ps2FullPath) {
+		for (char *s = ps2FullPath + 5; *s; s++) {
+			if (*s >= 'A' && *s <= 'Z') *s = *s - 'A' + 'a';
+		}
+		myfiles[fd].file = fcaseopen(openPath, realmode);
+	}
+#endif
 	if(myfiles[fd].file == nil)
 		return 0;
 	return fd;

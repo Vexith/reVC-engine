@@ -1988,8 +1988,8 @@ void TheGame(void)
 
 			DoRWStuffEndOfFrame();
 
-			while (frameCount < 2)
-				;
+			//while (frameCount < 2)
+			//	;
 
 			frameCount = 0;
 
@@ -2328,7 +2328,7 @@ int main(int argc, char *argv[])
 	GameInit(false);
 
 	frameCount = 0;
-	while(frameCount < 100);
+	//while(frameCount < 100);
 
 	CGame::InitialiseOnceAfterRW();
 

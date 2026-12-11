@@ -192,7 +192,7 @@ bool
 CGame::InitialiseRenderWare(void)
 {
 	CFileMgr::SetDir("");
-	ValidateVersion();
+	//ValidateVersion();
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsInitialise();
 #endif
@@ -323,17 +323,24 @@ void CGame::ShutdownRenderWare(void)
 
 bool CGame::InitialiseOnceAfterRW(void)
 {
+	printf("STEP 1: text load\n"); fflush(stdout);
 	TheText.Load();
 	CTimer::Initialise();
+	printf("STEP 1: ctimer\n"); fflush(stdout);
 	CTempColModels::Initialise();
 	mod_HandlingManager.Initialise();
+	printf("STEP 1: surface table\n"); fflush(stdout);
 	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+	printf("STEP 1: ped stats\n"); fflush(stdout);
 	CPedStats::Initialise();
+	printf("STEP 1: timecycle\n"); fflush(stdout);
 	CTimeCycle::Initialise();
+	printf("STEP 1: dmaudio\n"); fflush(stdout);
 #ifdef GTA_PS2
 	LoadingScreen("Loading the Game", "Initialising audio", GetRandomSplashScreen());
 #endif
 	DMAudio.Initialise();
+	printf("STEP 1: concluded\n"); fflush(stdout);
 
 #ifndef GTA_PS2
 #ifdef EXTERNAL_3D_SOUND

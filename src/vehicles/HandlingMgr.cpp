@@ -160,9 +160,10 @@ cHandlingDataMgr::LoadHandlingData(void)
 	bikeHandling = nil;
 	keepGoing = 1;
 
-	while(keepGoing){
+	while(keepGoing && start < (char*)work_buff + sizeof(work_buff) - 2){
 		// find end of line
-		while(*end != '\n') end++;
+		while(*end != '\n' && *end != '\0' && end < (char*)work_buff + sizeof(work_buff) - 1) end++;
+		if (*end == '\0') break;
 
 		// get line
 		int32 lineLength = end - start;
@@ -189,6 +190,7 @@ cHandlingDataMgr::LoadHandlingData(void)
 					case  0: break;
 					case  1:
 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+						if (handlingId < 0 || handlingId >= NUMHANDLINGS) break;
 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
 						bikeHandling = GetBikePointer(handlingId);
 						bikeHandling->nIdentifier = (tVehicleType)handlingId;
@@ -222,6 +224,7 @@ cHandlingDataMgr::LoadHandlingData(void)
 					case  0: break;
 					case  1:
 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+						if (handlingId < 0 || handlingId >= NUMHANDLINGS) break;
 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
 						flyingHandling = GetFlyingPointer(handlingId);
 						flyingHandling->nIdentifier = (tVehicleType)handlingId;
@@ -257,6 +260,7 @@ cHandlingDataMgr::LoadHandlingData(void)
 					case  0: break;
 					case  1:
 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+						if (handlingId < 0 || handlingId >= NUMHANDLINGS) break;
 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
 						boatHandling = GetBoatPointer(handlingId);
 						boatHandling->nIdentifier = (tVehicleType)handlingId;
@@ -282,10 +286,12 @@ cHandlingDataMgr::LoadHandlingData(void)
 				field = 0;
 				strcpy(delim, " \t");
 				// FIX: game seems to use a do-while loop here
+				handling = nil;
 				for(word = strtok(line, delim); word; word = strtok(nil, delim)){
 					switch(field){
 					case  0:
 						handlingId = FindExactWord(word, (const char*)VehicleNames, 14, NUMHANDLINGS);
+						if (handlingId < 0 || handlingId >= NUMHANDLINGS) break;
 						assert(handlingId >= 0 && handlingId < NUMHANDLINGS);
 						handling = &HandlingData[handlingId];
 						handling->nIdentifier = (tVehicleType)handlingId;
@@ -328,7 +334,7 @@ cHandlingDataMgr::LoadHandlingData(void)
 					}
 					field++;
 				}
-				ConvertDataToGameUnits(handling);
+				if (handling) ConvertDataToGameUnits(handling);
 			}
 		}
 	}
@@ -352,6 +358,7 @@ cHandlingDataMgr::FindExactWord(const char *word, const char *words, int wordLen
 void
 cHandlingDataMgr::ConvertDataToGameUnits(tHandlingData *handling)
 {
+	if (!handling) return;
 	// convert distance to m, time to 1/50s
 	float velocity, a, b;
 

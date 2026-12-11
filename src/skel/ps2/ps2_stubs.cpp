@@ -118,3 +118,17 @@ char *realpath(const char *path, char *resolved_path) {
    return resolved_path;
 }
 }
+
+rw::Raster*
+RwRasterSubRaster(rw::Raster *subRaster, rw::Raster *raster, rw::Rect *rect)
+{
+	if (!subRaster || !raster || !rect) return nil;
+	*subRaster = *raster;
+	subRaster->parent = raster;
+	subRaster->offsetX = rect->x;
+	subRaster->offsetY = rect->y;
+	subRaster->width = rect->w;
+	subRaster->height = rect->h;
+	return subRaster;
+}
+

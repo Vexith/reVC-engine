@@ -9936,6 +9936,7 @@ cAudioManager::MissionScriptAudioUsesPoliceChannel(uint32 soundMission)
 void
 cAudioManager::PreloadMissionAudio(uint8 slot, Const char *name)
 {
+	return; // simple fix
 	if (m_bIsInitialised && slot < MISSION_AUDIO_SLOTS) {
 		uint32 missionAudioSfx = FindMissionAudioSfx(name);
 		if (missionAudioSfx != NO_SAMPLE) {

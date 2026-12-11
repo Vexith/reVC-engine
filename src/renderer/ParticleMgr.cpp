@@ -33,7 +33,7 @@ void cParticleSystemMgr::LoadParticleData()
 	char *lineStart = (char *)work_buff;
 	char *lineEnd = lineStart + 1;
 	
-	char line[500];
+	char line[2048];
 	char delims[4];
 
 	while ( true )
@@ -45,21 +45,21 @@ void cParticleSystemMgr::LoadParticleData()
 			++lineEnd;
 		
 		int32 lineLength = lineEnd - lineStart;
-#ifdef GTA_PS2
-		// CRs are left untouched. we assume every line ends in one
-		lineLength--;
-#endif
 		
-		ASSERT(lineLength < 500);
+		if (lineLength >= (int32)sizeof(line))
+			lineLength = sizeof(line) - 1;
+		if (lineLength < 0)
+			lineLength = 0;
 
 		strncpy(line, lineStart, lineLength);
-		
 		line[lineLength] = '\0';
+		while (lineLength > 0 && (line[lineLength - 1] == 'r' || line[lineLength - 1] == '\n'))
+			line[--lineLength] = '\0'; 
 		
 		if ( !strcmp(line, ";the end") )
 			break;
 		
-		if ( *line != ';' )
+		if ( *line != ';' && *line != '\0' )
 		{
 			int32 param = CFG_PARAM_FIRST;
 
