@@ -1,0 +1,642 @@
+#ifdef RW_PS2
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+#include <kernel.h>
+#include <dma.h>
+#include <draw.h>
+#include <gs_psm.h>
+#include <graph.h>
+#include <math3d.h>
+
+#include "../rwbase.h"
+#include "../rwerror.h"
+#include "../rwplg.h"
+#include "../rwpipeline.h"
+#include "../rwobjects.h"
+#include "../rwengine.h"
+#include "../rwanim.h"
+#include "../rwplugins.h"
+#include "../rwrender.h"
+#include "rwps2.h"
+#include "rwps2plg.h"
+#include "rwps2impl.h"
+
+#define PLUGIN_ID 2
+
+namespace rw {
+namespace ps2 {
+
+static qword_t dmaPacket[16384] __attribute__((aligned(64)));
+static uint32 renderState[32];
+static void *renderStatePtr[32];
+static bool gsSetupDone = false;
+static int32 drawBufIdx = 0;
+static framebuffer_t fb[2];
+static zbuffer_t zb;
+static Raster *uploadedRaster = nil;
+static const uint32 TEX_VRAM_BASE_BLOCK = 420 * 32;
+
+static void
+bindDrawBuffer(int32 idx, bool zEnable)
+{
+	zb.enable = zEnable ? DRAW_ENABLE : DRAW_DISABLE;
+	zb.mask = zEnable ? 0 : 1;
+	zb.method = zEnable ? ZTEST_METHOD_GREATER_EQUAL : ZTEST_METHOD_ALLPASS;
+
+	qword_t *q = dmaPacket;
+	q = draw_setup_environment(q, 0, &fb[idx], &zb);
+	q = draw_primitive_xyoffset(q, 0, 2048.0f - 320.0f, 2048.0f - 224.0f);
+	q = draw_finish(q);
+	SyncDCache(dmaPacket, q);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+	dma_wait_fast();
+}
+
+static void
+ensureGsSetup(void)
+{
+	if(gsSetupDone)
+		return;
+	gsSetupDone = true;
+
+	for(int i = 0; i < 2; i++){
+		fb[i].width = 640;
+		fb[i].height = 448;
+		fb[i].mask = 0;
+		fb[i].psm = GS_PSM_32;
+		fb[i].address = i * 140 * 2048;
+	}
+
+	zb.enable = DRAW_ENABLE;
+	zb.mask = 0;
+	zb.method = ZTEST_METHOD_GREATER_EQUAL;
+	zb.zsm = GS_PSM_32;
+	zb.address = 280 * 2048;
+
+	graph_initialize(fb[1].address, 640, 448, GS_PSM_32, 0, 0);
+	graph_set_framebuffer_filtered(fb[1].address, 640, GS_PSM_32, 0, 0);
+	graph_enable_output();
+
+	blend_t blend;
+	blend.color1 = BLEND_COLOR_SOURCE;
+	blend.color2 = BLEND_COLOR_DEST;
+	blend.alpha  = BLEND_ALPHA_SOURCE;
+	blend.color3 = BLEND_COLOR_DEST;
+	blend.fixed_alpha = 0x80;
+
+	qword_t *q = dmaPacket;
+	q = draw_setup_environment(q, 0, &fb[drawBufIdx], &zb);
+	q = draw_primitive_xyoffset(q, 0, 2048.0f - 320.0f, 2048.0f - 224.0f);
+	q = draw_alpha_blending(q, 0, &blend);
+	q = draw_finish(q);
+	SyncDCache(dmaPacket, q);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+	dma_wait_fast();
+}
+
+static uint64
+uploadTextureToVram(Raster *raster)
+{
+	if(!raster)
+		return 0;
+	if(raster->parent)
+		raster = raster->parent;
+	Ps2Raster *natras = GETPS2RASTEREXT(raster);
+	if(!natras || !natras->data)
+		return 0;
+
+	uint32 tbp = TEX_VRAM_BASE_BLOCK;
+	uint32 cbp = natras->paletteSize ? (tbp + natras->paletteBase) : 0;
+
+	if(uploadedRaster != raster){
+		uploadedRaster = raster;
+		if(natras->flags & Ps2Raster::NEWSTYLE){
+			Ps2Raster::PixelPtr *pp = (Ps2Raster::PixelPtr*)natras->data;
+			uint32 *xfer = (uint32*)(natras->data + 0x10);
+			for(int32 i = 0; i < pp->numTransfers; i++){
+				uint32 origDstBase = xfer[9] & 0x3FFF;
+				uint32 newDstBase = (tbp + origDstBase) & 0x3FFF;
+				uint32 savedXfer9 = xfer[9];
+				xfer[9] = (xfer[9] & ~0x3FFF) | newDstBase;
+
+				SyncDCache(natras->data, natras->data + natras->dataSize);
+				dma_channel_send_normal(DMA_CHANNEL_GIF, xfer + 4, 2, 0, 0);
+				dma_wait_fast();
+
+				uint32 qwc = xfer[12] & 0xFFFF;
+				void *gifData = (void*)(uintptr)xfer[13];
+				dma_channel_send_normal(DMA_CHANNEL_GIF, gifData, qwc, 0, 0);
+				dma_wait_fast();
+
+				qword_t *fq = draw_finish(dmaPacket);
+				SyncDCache(dmaPacket, fq);
+				dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, fq - dmaPacket, 0, 0);
+				dma_wait_fast();
+
+				xfer[9] = savedXfer9;
+				xfer += 16;
+			}
+		}
+	}
+
+	uint64 tex0 = natras->tex0;
+	tex0 = (tex0 & ~0x3FFFULL) | (tbp & 0x3FFFULL);
+	tex0 = (tex0 & ~(0x3FFFULL << 37)) | ((uint64)(cbp & 0x3FFF) << 37);
+	tex0 &= ~(0x3ULL << 35);
+	return tex0;
+}
+static void
+ps2BeginUpdate(Camera *cam)
+{
+	ensureGsSetup();
+}
+
+static void
+ps2EndUpdate(Camera *cam)
+{
+	dma_wait_fast();
+}
+
+static void
+ps2ClearCamera(Camera *cam, RGBA *col, uint32 mode)
+{
+	ensureGsSetup();
+	qword_t *q = dmaPacket;
+	uint8 r = col ? col->red : 0;
+	uint8 g = col ? col->green : 0;
+	uint8 b = col ? col->blue : 0;
+	q = draw_clear(q, 0, 2048.0f - 320.0f, 2048.0f - 224.0f, 640.0f, 448.0f, r, g, b);
+	q = draw_finish(q);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+	dma_wait_fast();
+}
+
+static void
+ps2ShowRaster(Raster *raster, uint32 flags)
+{
+	dma_wait_fast();
+	graph_set_framebuffer_filtered(fb[drawBufIdx].address, 640, GS_PSM_32, 0, 0);
+	drawBufIdx = 1 - drawBufIdx;
+	bindDrawBuffer(drawBufIdx, true);
+}
+
+static void
+ps2SetRenderState(int32 state, void *value)
+{
+	if(state >= 0 && state < 32){
+		renderState[state] = (uint32)(uintptr)value;
+		renderStatePtr[state] = value;
+	}
+}
+
+static void*
+ps2GetRenderState(int32 state)
+{
+	if(state >= 0 && state < 32)
+		return renderStatePtr[state];
+	return nil;
+}
+static void
+draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
+{
+	if(count <= 0)
+		return;
+	ensureGsSetup();
+	bindDrawBuffer(drawBufIdx, false);
+
+	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
+	uint64 tex0 = uploadTextureToVram(texRas);
+	bool textured = (tex0 != 0);
+
+	qword_t *q = dmaPacket;
+	if(textured){
+		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = tex0;
+		q->dw[1] = 0x06; // TEX0_1
+		q++;
+		q->dw[0] = (1ULL << 5) | (1ULL << 6);
+		q->dw[1] = 0x14; // TEX1_1
+		q++;
+		q->dw[0] = 0;
+		q->dw[1] = 0x3F; // TEXFLUSH
+		q++;
+	}
+
+	// PRIM: type (bits 0..2), IIP=1 (bit 3), TME=textured (bit 4), ABE=1 (bit 6)
+	uint64 gsPrim = (uint64)(prim->type & 0x7) | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
+	PACK_GIFTAG(q, GIF_SET_TAG(count, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
+	q++;
+
+	for(int32 i = 0; i < count; i++){
+		uint8 r = v[i].r > 255 ? 128 : (uint8)(v[i].r >> 1);
+		uint8 g = v[i].g > 255 ? 128 : (uint8)(v[i].g >> 1);
+		uint8 b = v[i].b > 255 ? 128 : (uint8)(v[i].b >> 1);
+		uint8 a = v[i].a > 255 ? 128 : (uint8)(v[i].a >> 1);
+		int32 x = (int32)((2048.0f - 320.0f + v[i].x) * 16.0f);
+		int32 y = (int32)((2048.0f - 224.0f + v[i].y) * 16.0f);
+		uint32 z = (uint32)(v[i].z * 16777215.0f);
+		union { float f; uint32 u; } su, tv;
+		su.f = v[i].u;
+		tv.f = v[i].v;
+
+		// 1) ST (S, T, Q=1.0)
+		q->dw[0] = ((uint64)tv.u << 32) | (uint64)su.u;
+		q->dw[1] = 0x3f800000ULL;
+		q++;
+		// 2) RGBAQ
+		q->dw[0] = ((uint64)g << 32) | (uint64)r;
+		q->dw[1] = ((uint64)a << 32) | (uint64)b;
+		q++;
+		// 3) XYZ2
+		q->dw[0] = ((uint64)y << 32) | (uint64)x;
+		q->dw[1] = (uint64)z;
+		q++;
+	}
+
+	q = draw_finish(q);
+	SyncDCache(dmaPacket, q);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+	dma_wait_fast();
+}
+
+
+static void
+ps2Im2DRenderLine(void *vertices, int32 numVertices, int32 vert1, int32 vert2)
+{
+	Im2DVertex *v = (Im2DVertex*)vertices;
+	Im2DVertex line[2] = { v[vert1], v[vert2] };
+	prim_t prim;
+	prim.type = PRIM_LINE;
+	prim.shading = PRIM_SHADE_GOURAUD;
+	prim.mapping = DRAW_DISABLE;
+	prim.fogging = DRAW_DISABLE;
+	prim.blending = DRAW_ENABLE;
+	prim.antialiasing = DRAW_DISABLE;
+	prim.mapping_type = PRIM_MAP_ST;
+	prim.colorfix = PRIM_UNFIXED;
+	draw2DVerts(&prim, line, 2);
+}
+
+static void
+ps2Im2DRenderTriangle(void *vertices, int32 numVertices, int32 vert1, int32 vert2, int32 vert3)
+{
+	Im2DVertex *v = (Im2DVertex*)vertices;
+	Im2DVertex tri[3] = { v[vert1], v[vert2], v[vert3] };
+	prim_t prim;
+	prim.type = PRIM_TRIANGLE;
+	prim.shading = PRIM_SHADE_GOURAUD;
+	prim.mapping = DRAW_DISABLE;
+	prim.fogging = DRAW_DISABLE;
+	prim.blending = DRAW_ENABLE;
+	prim.antialiasing = DRAW_DISABLE;
+	prim.mapping_type = PRIM_MAP_ST;
+	prim.colorfix = PRIM_UNFIXED;
+	draw2DVerts(&prim, tri, 3);
+}
+
+static void
+ps2Im2DRenderPrimitive(PrimitiveType primType, void *vertices, int32 numVertices)
+{
+	prim_t prim;
+	switch(primType){
+	case PRIMTYPELINELIST: prim.type = PRIM_LINE; break;
+	case PRIMTYPEPOLYLINE: prim.type = PRIM_LINE_STRIP; break;
+	case PRIMTYPETRILIST:  prim.type = PRIM_TRIANGLE; break;
+	case PRIMTYPETRISTRIP: prim.type = PRIM_TRIANGLE_STRIP; break;
+	case PRIMTYPETRIFAN:   prim.type = PRIM_TRIANGLE_FAN; break;
+	case PRIMTYPEPOINTLIST:prim.type = PRIM_POINT; break;
+	default: return;
+	}
+	prim.shading = PRIM_SHADE_GOURAUD;
+	prim.mapping = DRAW_DISABLE;
+	prim.fogging = DRAW_DISABLE;
+	prim.blending = DRAW_ENABLE;
+	prim.antialiasing = DRAW_DISABLE;
+	prim.mapping_type = PRIM_MAP_ST;
+	prim.colorfix = PRIM_UNFIXED;
+	draw2DVerts(&prim, (Im2DVertex*)vertices, numVertices);
+}
+
+struct ClipVert {
+	V3d p;
+	float u, v;
+	float r, g, b, a;
+};
+
+static int32
+clipPolyNearZ(const ClipVert *in, int32 inCount, float nearZ, ClipVert *out)
+{
+	int32 outCount = 0;
+	for(int32 i = 0; i < inCount; i++){
+		const ClipVert &cur = in[i];
+		const ClipVert &prev = in[(i + inCount - 1) % inCount];
+		bool curIn = (cur.p.z >= nearZ);
+		bool prevIn = (prev.p.z >= nearZ);
+		if(curIn != prevIn){
+			float t = (nearZ - prev.p.z) / (cur.p.z - prev.p.z);
+			ClipVert &v = out[outCount++];
+			v.p.x = prev.p.x + t * (cur.p.x - prev.p.x);
+			v.p.y = prev.p.y + t * (cur.p.y - prev.p.y);
+			v.p.z = nearZ;
+			v.u = prev.u + t * (cur.u - prev.u);
+			v.v = prev.v + t * (cur.v - prev.v);
+			v.r = prev.r + t * (cur.r - prev.r);
+			v.g = prev.g + t * (cur.g - prev.g);
+			v.b = prev.b + t * (cur.b - prev.b);
+			v.a = prev.a + t * (cur.a - prev.a);
+		}
+		if(curIn){
+			out[outCount++] = cur;
+		}
+	}
+	return outCount;
+}
+
+
+
+static void
+ps2Im2DRenderIndexedPrimitive(PrimitiveType primType, void *vertices, int32 numVertices, void *indices, int32 numIndices)
+{
+	Im2DVertex *v = (Im2DVertex*)vertices;
+	uint16 *idx = (uint16*)indices;
+	static Im2DVertex expanded[2048];
+	int32 count = numIndices > 2048 ? 2048 : numIndices;
+	for(int32 i = 0; i < count; i++)
+		expanded[i] = v[idx[i]];
+	ps2Im2DRenderPrimitive(primType, expanded, count);
+}
+
+void
+render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int32 numIndices, Matrix *world, bool isTriStrip)
+{
+	if(!verts || numVerts <= 0 || !indices || numIndices < 3)
+		return;
+	Camera *cam = engine->currentCamera;
+	if(!cam)
+		return;
+
+	ensureGsSetup();
+	bindDrawBuffer(drawBufIdx, true);
+
+	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
+	uint64 tex0 = uploadTextureToVram(texRas);
+	bool textured = (tex0 != 0);
+
+	Matrix mat;
+	if(world)
+		Matrix::mult(&mat, world, &cam->viewMatrix);
+	else
+		mat = cam->viewMatrix;
+
+	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
+	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 2000.0f;
+	float invVwX = 320.0f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
+	float invVwY = 224.0f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
+
+	int32 step = isTriStrip ? 1 : 3;
+	int32 limit = numIndices - 2;
+
+	qword_t *q = dmaPacket;
+	if(textured){
+		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = tex0;
+		q->dw[1] = 0x06;
+		q++;
+		q->dw[0] = (1ULL << 5) | (1ULL << 6);
+		q->dw[1] = 0x14;
+		q++;
+		q->dw[0] = 0;
+		q->dw[1] = 0x3F;
+		q++;
+	}
+
+	uint64 gsPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
+
+	int32 triCount = 0;
+	qword_t *tagPtr = q++;
+
+	for(int32 i = 0; i < limit; i += step){
+		uint16 i0 = indices[i];
+		uint16 i1 = indices[i + 1];
+		uint16 i2 = indices[i + 2];
+		if(isTriStrip && (i & 1)){
+			uint16 tmp = i1; i1 = i2; i2 = tmp;
+		}
+		if(i0 == i1 || i1 == i2 || i0 == i2)
+			continue;
+		if(i0 >= numVerts || i1 >= numVerts || i2 >= numVerts)
+			continue;
+
+		ClipVert inPoly[3], clipped[6];
+		uint16 idx3[3] = { i0, i1, i2 };
+		int32 behindCount = 0, farCount = 0;
+		for(int k = 0; k < 3; k++){
+			Im3DVertex *iv = &verts[idx3[k]];
+			V3d::transformPoints(&inPoly[k].p, &iv->position, 1, &mat);
+			if(inPoly[k].p.z < nearZ) behindCount++;
+			if(inPoly[k].p.z > farZ) farCount++;
+			inPoly[k].u = iv->u;
+			inPoly[k].v = iv->v;
+			inPoly[k].r = iv->r;
+			inPoly[k].g = iv->g;
+			inPoly[k].b = iv->b;
+			inPoly[k].a = iv->a;
+		}
+		if(behindCount == 3 || farCount == 3)
+			continue;
+
+		int32 nClip = (behindCount == 0) ? 3 : clipPolyNearZ(inPoly, 3, nearZ, clipped);
+		const ClipVert *poly = (behindCount == 0) ? inPoly : clipped;
+		if(nClip < 3)
+			continue;
+
+		for(int32 t = 1; t < nClip - 1; t++){
+			const ClipVert *tri[3] = { &poly[0], &poly[t], &poly[t + 1] };
+			float sx[3], sy[3];
+			bool outOfRange = false;
+			for(int k = 0; k < 3; k++){
+				float invZ = 1.0f / tri[k]->p.z;
+				sx[k] = 320.0f + tri[k]->p.x * invZ * invVwX;
+				sy[k] = 224.0f - tri[k]->p.y * invZ * invVwY;
+				if(sx[k] < -1700.0f || sx[k] > 2300.0f || sy[k] < -1800.0f || sy[k] > 2200.0f) {
+					outOfRange = true;
+					break;
+				}
+			}
+			if (outOfRange)
+				continue;
+			// Backface culling
+			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
+			if(area >= 0.0f)
+				continue;
+				
+			bool alphaBlend = (tri[0]->a < 250.0f || tri[1]->a < 250.0f || tri[2]->a < 250.0f);
+			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
+
+			if((q - dmaPacket) > 15000 || (triCount > 0 && triPrim != gsPrim)){
+				if(triCount > 0){
+					PACK_GIFTAG(tagPtr, GIF_SET_TAG(triCount * 3, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
+					q = draw_finish(q);
+					SyncDCache(dmaPacket, q);
+					dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+					dma_wait_fast();
+				}
+				q = dmaPacket;
+				triCount = 0;
+				tagPtr = q++;
+			}
+
+			for(int k = 0; k < 3; k++){
+				float invZ = 1.0f / tri[k]->p.z;
+				float xClamped = sx[k] < -1024.0f ? -1024.0f : (sx[k] > 1664.0f ? 1664.0f : sx[k]);
+				float yClamped = sy[k] < -1024.0f ? -1024.0f : (sy[k] > 1472.0f ? 1472.0f : sy[k]);
+				int32 gx = (int32)((2048.0f - 320.0f + xClamped) * 16.0f);
+				int32 gy = (int32)((2048.0f - 224.0f + yClamped) * 16.0f);
+
+				float normZ = 1.0f - ((tri[k]->p.z - nearZ) / (farZ - nearZ));
+				if(normZ < 0.0f) normZ = 0.0f;
+				if(normZ > 1.0f) normZ = 1.0f;
+				uint32 gz = (uint32)(normZ * 16777215.0f);
+
+				uint8 r = (uint8)((int32)tri[k]->r >> 1);
+				uint8 g = (uint8)((int32)tri[k]->g >> 1);
+				uint8 b = (uint8)((int32)tri[k]->b >> 1);
+				uint8 a = (uint8)((int32)tri[k]->a >> 1);
+
+				union { float f; uint32 u; } su, tv, qv;
+				su.f = tri[k]->u * invZ;
+				tv.f = tri[k]->v * invZ;
+				qv.f = invZ;
+
+				q->dw[0] = ((uint64)tv.u << 32) | (uint64)su.u;
+				q->dw[1] = (uint64)qv.u;
+				q++;
+				q->dw[0] = ((uint64)g << 32) | (uint64)r;
+				q->dw[1] = ((uint64)a << 32) | (uint64)b;
+				q++;
+				q->dw[0] = ((uint64)gy << 32) | (uint64)gx;
+				q->dw[1] = (uint64)gz;
+				q++;
+			}
+			triCount++;
+		}
+	}
+
+	if(triCount > 0){
+		PACK_GIFTAG(tagPtr, GIF_SET_TAG(triCount * 3, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
+		q = draw_finish(q);
+		SyncDCache(dmaPacket, q);
+		dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+		dma_wait_fast();
+	}
+}
+
+static Im3DVertex *im3dVerts = nil;
+static int32 im3dNumVerts = 0;
+static Matrix im3dWorld;
+static bool im3dHasWorld = false;
+
+void
+ps2Im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
+{
+	im3dVerts = (Im3DVertex*)vertices;
+	im3dNumVerts = numVertices;
+	if(world) {
+		im3dWorld = *world;
+		im3dHasWorld = true;
+	}else {
+		im3dHasWorld = false;
+	}
+}
+
+
+
+void
+ps2Im3DRenderIndexedPrimitive(PrimitiveType primType, void *indices, int32 numIndices)
+{
+	if(primType == PRIMTYPETRILIST || primType == PRIMTYPETRISTRIP) {
+		render3DIndexedTriangles(im3dVerts, im3dNumVerts, (uint16*)indices, numIndices, im3dHasWorld ? &im3dWorld : nil, primType == PRIMTYPETRISTRIP);
+	}
+}
+			
+void ps2Im3DRenderPrimitive(PrimitiveType primType)
+{
+	if (!im3dVerts || im3dNumVerts < 3)
+		return;
+	static uint16 seqIdx[2048];
+	int32 n = im3dNumVerts > 2048 ? 2048 : im3dNumVerts;
+	for (int32 i = 0; i < n; i++) {
+		seqIdx[i] = (uint16)i;
+	}
+	ps2Im3DRenderIndexedPrimitive(primType, seqIdx, n);
+}
+
+void ps2Im3DEnd(void)
+{
+	im3dVerts = nil;
+	im3dNumVerts = 0;
+}
+
+static int
+ps2DeviceSystem(DeviceReq req, void *arg0, int32 n)
+{
+	switch(req) {
+	case DEVICEGETNUMSUBSYSTEMS:
+		return 1;
+	case DEVICEGETCURRENTSUBSYSTEM:
+		return 0;
+	case DEVICEGETSUBSSYSTEMINFO:
+		if(arg0){
+			SubSystemInfo *info = (SubSystemInfo*)arg0;
+			strcpy(info->name, "PS2 GS");
+		}
+		return 1;
+	case DEVICEGETNUMVIDEOMODES:
+		return 1;
+	case DEVICEGETCURRENTVIDEOMODE:
+		return 0;
+	case DEVICEGETVIDEOMODEINFO:
+		if(arg0) {
+			VideoMode *mode = (VideoMode*)arg0;
+			mode->width = 640;
+			mode->height = 448;
+			mode->depth = 32;
+			mode->flags = VIDEOMODEEXCLUSIVE;
+		}
+		return 1;
+	default:
+		break;
+	}
+	return 1;
+}
+
+Device renderdevice = {
+	16777215.0f, 0.0f,
+	ps2BeginUpdate,
+	ps2EndUpdate,
+	ps2ClearCamera,
+	ps2ShowRaster,
+	null::rasterRenderFast,
+	ps2SetRenderState,
+	ps2GetRenderState,
+	ps2Im2DRenderLine,
+	ps2Im2DRenderTriangle,
+	ps2Im2DRenderPrimitive,
+	ps2Im2DRenderIndexedPrimitive,
+	ps2Im3DTransform,
+	ps2Im3DRenderPrimitive,
+	ps2Im3DRenderIndexedPrimitive,
+	ps2Im3DEnd,
+	ps2DeviceSystem
+};
+
+}
+}
+
+#endif
+

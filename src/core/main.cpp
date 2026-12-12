@@ -1865,7 +1865,7 @@ void TheGame(void)
 
 	CTimer::Initialise();
 
-	CGame::Initialise("DATA\\GTA3.DAT");
+	CGame::Initialise("DATA\\GTA_VC.DAT");
 
 	Const char *splash = GetRandomSplashScreen(); // inlined here
 

@@ -46,22 +46,6 @@ RwBool psSelectDevice(void) {
    dma_channel_initialize(DMA_CHANNEL_GIF, NULL, 0);
    dma_channel_fast_waits(DMA_CHANNEL_GIF);
    
-   fb.width = 640;
-   fb.height = 448;
-   fb.mask = 0;
-   fb.psm = GS_PSM_32;
-   fb.address = graph_vram_allocate(fb.width, fb.height, fb.psm, GRAPH_ALIGN_PAGE);
-   
-   zb.enable = DRAW_ENABLE;
-   zb.mask = 0;
-   zb.method = ZTEST_METHOD_GREATER_EQUAL;
-   zb.zsm = GS_PSM_32;
-   zb.address = graph_vram_allocate(fb.width, fb.height, zb.zsm, GRAPH_ALIGN_PAGE);
-   
-   graph_initialize(fb.address, fb.width, fb.height, fb.psm, 0, 0);
-   graph_set_framebuffer_filtered(fb.address, fb.width, fb.psm, 0, 0);
-   graph_enable_output();
-   
    RwEngineSetSubSystem(0);
    RwEngineSetVideoMode(0);
    return TRUE;
@@ -94,9 +78,9 @@ void cDMAudio::ReacquireDigitalHandle(void) {}
 
 namespace WorldRender {
    int numBlendInsts[3] = {0, 0, 0};
-   void AtomicFirstPass(RpAtomic *atomic, int pass) {}
+   void AtomicFirstPass(RpAtomic *atomic, int pass) { RpAtomicRender(atomic); }
    void RenderBlendPass(int pass) {}
-   void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) {}
+   void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) { RpAtomicRender(atomic); }
 }
 
 namespace CustomPipes {

@@ -1,0 +1,83 @@
+#ifdef RW_PS2
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+
+#include "../rwbase.h"
+#include "../rwerror.h"
+#include "../rwplg.h"
+#include "../rwpipeline.h"
+#include "../rwobjects.h"
+#include "../rwengine.h"
+#include "../rwanim.h"
+#include "../rwplugins.h"
+#include "rwps2.h"
+#include "rwps2plg.h"
+
+#include "rwps2impl.h"
+
+#define PLUGIN_ID 2
+
+namespace rw {
+namespace ps2 {
+
+static int
+ps2DeviceSystem(DeviceReq req, void *arg0, int32 n) 
+{
+	switch(req) {
+	case DEVICEGETNUMSUBSYSTEMS:
+		return 1;
+	case DEVICEGETCURRENTSUBSYSTEM:
+		return 0;
+	case DEVICEGETSUBSSYSTEMINFO:
+		if(arg0){
+			SubSystemInfo *info = (SubSystemInfo*)arg0;
+			strcpy(info->name, "PS2 GS");
+		}
+		return 1;
+	case DEVICEGETNUMVIDEOMODES:
+		return 1;
+	case DEVICEGETCURRENTVIDEOMODE:
+		return 0;
+	case DEVICEGETVIDEOMODEINFO:
+		if(arg0) {
+			VideoMode *mode = (VideoMode*)arg0;
+			mode->width = 640;
+			mode->height = 448;
+			mode->depth = 32;
+			mode->flags = VIDEOMODEEXCLUSIVE;
+		}
+		return 1;
+	default:
+		break;
+	}
+	return 1;
+}
+
+
+Device renderdevice = {
+	16777215.0f, 0.0f,
+	null::beginUpdate,
+	null::endUpdate,
+	null::clearCamera,
+	null::showRaster,
+	null::rasterRenderFast,
+	null::setRenderState,
+	null::getRenderState,
+	null::im2DRenderLine,
+	null::im2DRenderTriangle,
+	null::im2DRenderPrimitive,
+	null::im2DRenderIndexedPrimitive,
+	null::im3DTransform,
+	null::im3DRenderPrimitive,
+	null::im3DRenderIndexedPrimitive,
+	null::im3DEnd,
+	ps2DeviceSystem
+};
+
+}
+}
+
+#endif
