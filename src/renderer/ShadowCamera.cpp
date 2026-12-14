@@ -71,6 +71,7 @@ CShadowCamera::Destroy()
 RwCamera *
 CShadowCamera::Create(int32 rasterSize)
 {
+	return nil;
 	int32 size = 1 << rasterSize;
 	
 	m_pCamera = RwCameraCreate();

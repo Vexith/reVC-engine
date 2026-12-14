@@ -386,11 +386,34 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	uint64 tex0 = uploadTextureToVram(texRas);
 	bool textured = (tex0 != 0);
 
-	Matrix mat;
+	Matrix view, mat;
+	Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
+	view.right.x = -view.right.x;
+	view.up.x = -view.up.x;
+	view.at.x = -view.at.x;
+	view.pos.x = -view.pos.x;
+	
 	if(world)
-		Matrix::mult(&mat, world, &cam->viewMatrix);
+		Matrix::mult(&mat, world, &view);
 	else
-		mat = cam->viewMatrix;
+		mat = view;
+		
+	static V3d vuOut[8192];
+	static uint16 vuTag[8192];
+	static uint16 curTag = 1;
+	curTag++;
+	if(curTag == 0) {
+		memset(vuTag, 0, sizeof(vuTag));
+		curTag = 1;
+	}
+	int32 maxV = numVerts > 8192 ? 8192 : numVerts;
+	for (int32 j = 0; j < numIndices; j++) {
+		uint16 vi = indices[j];
+		if (vi < maxV && vuTag[vi] != curTag) {
+			vuTag[vi] = curTag;
+			V3d::transformPoints(&vuOut[vi], &verts[vi].position, 1, &mat);
+		}
+	}
 
 	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
 	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 2000.0f;
@@ -437,7 +460,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		int32 behindCount = 0, farCount = 0;
 		for(int k = 0; k < 3; k++){
 			Im3DVertex *iv = &verts[idx3[k]];
-			V3d::transformPoints(&inPoly[k].p, &iv->position, 1, &mat);
+			inPoly[k].p = vuOut[idx3[k]];
 			if(inPoly[k].p.z < nearZ) behindCount++;
 			if(inPoly[k].p.z > farZ) farCount++;
 			inPoly[k].u = iv->u;
