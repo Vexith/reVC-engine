@@ -226,7 +226,10 @@ CStreaming::Init2(void)
 	debug("Streaming buffer size is %d sectors", ms_streamingBufferSize);
 
 	// PC only, figure out how much memory we got
-#ifdef GTA_PC
+#ifdef GTA_PS2
+	ms_memoryAvailable = 8 * 1024 * 1024;
+	desiredNumVehiclesLoaded = 6;
+#elif defined(GTA_PC
 #define MB (1024*1024)
 #ifdef FIX_BUGS
 	// do what gta3 does
@@ -2451,6 +2454,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 void
 CStreaming::LoadAllRequestedModels(bool priority)
 {
+	printf("[DBG_STREAM] LoadAllRequestedModels priority=%d numRequested=%d\n", priority, ms_numModelsRequested);
 	static bool bInsideLoadAll = false;
 	int imgOffset, streamId, status;
 	int i;
@@ -3084,7 +3088,10 @@ CStreaming::DeleteRwObjectsNotInFrustumInSectorList(CPtrList &list, size_t mem)
 void
 CStreaming::MakeSpaceFor(int32 size)
 {
-#ifdef FIX_BUGS
+#ifdef GTA_PS2
+	if (ms_memoryAvailable == 0)
+		ms_memoryAvailable = 8 * 1024 * 1024;
+#elif defined(FIX_BUGS)
 #define MB (1024 * 1024)
 	if(ms_memoryAvailable == 0) {
 		extern size_t _dwMemAvailPhys;

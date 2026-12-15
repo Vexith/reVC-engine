@@ -1914,6 +1914,14 @@ void TheGame(void)
 			PUSH_MEMID(MEMID_GAME_PROCESS);
 			CPointLights::InitPerFrame();
 			CGame::Process();
+			
+			static int dbgFrame = 0;
+			if ((dbgFrame++ % 30) == 0) {
+				printf("[DBG_GAME] frame=%d ms=%u psTimer=%.1f fadeVal=%d fadeRGB=(%d,%d,%d) fadeStatus=%d csRun=%d\n", dbgFrame, CTimer::GetTimeInMilliseconds(), RsTimer(), CDraw::FadeValue, CDraw::FadeRed, CDraw::FadeGreen, CDraw::FadeBlue, TheCamera.GetScreenFadeStatus(), CCutsceneMgr::IsRunning());
+}
+			
+			
+			
 			POP_MEMID();
 
 			DMAudio.Service();

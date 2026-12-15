@@ -2042,10 +2042,14 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		DMAudio.PreloadMissionAudio(ScriptParams[0] - 1, str);
 		return 0;
 	}
-	case COMMAND_HAS_MISSION_AUDIO_LOADED:
+		case COMMAND_HAS_MISSION_AUDIO_LOADED:
 	{
 		CollectParameters(&m_nIp, 1);
+#if !defined(AUDIO_OAL) && !defined(AUDIO_MSS)
+		UpdateCompareFlag(true);
+#else
 		UpdateCompareFlag(DMAudio.GetMissionAudioLoadingStatus(ScriptParams[0] - 1) == 1);
+#endif
 		return 0;
 	}
 	case COMMAND_PLAY_MISSION_AUDIO:
@@ -2055,9 +2059,14 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	case COMMAND_HAS_MISSION_AUDIO_FINISHED:
 	{
 		CollectParameters(&m_nIp, 1);
+#if !defined(AUDIO_OAL) && !defined(AUDIO_MSS)
+		UpdateCompareFlag(true);
+#else
 		UpdateCompareFlag(DMAudio.IsMissionAudioSampleFinished(ScriptParams[0] - 1));
+#endif
 		return 0;
 	}
+
 	case COMMAND_GET_CLOSEST_CAR_NODE_WITH_HEADING:
 	{
 		CollectParameters(&m_nIp, 3);

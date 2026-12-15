@@ -39,12 +39,23 @@ static zbuffer_t zb;
 static Raster *uploadedRaster = nil;
 static const uint32 TEX_VRAM_BASE_BLOCK = 420 * 32;
 
+static int32 lastBufIdx = -1;
+static bool lastZTest = false;
+static bool lastZWrite = false;
+
+
 static void
-bindDrawBuffer(int32 idx, bool zEnable)
+bindDrawBuffer(int32 idx, bool zTest, bool zWrite)
 {
-	zb.enable = zEnable ? DRAW_ENABLE : DRAW_DISABLE;
-	zb.mask = zEnable ? 0 : 1;
-	zb.method = zEnable ? ZTEST_METHOD_GREATER_EQUAL : ZTEST_METHOD_ALLPASS;
+	if (lastBufIdx == idx && lastZTest == zTest && lastZWrite == zWrite) 
+		return;
+	lastBufIdx = idx;
+	lastZTest = zTest;
+	lastZWrite = zWrite;
+	
+	zb.enable = DRAW_ENABLE;
+	zb.mask = zWrite ? 0 : 1;
+	zb.method = zTest ? ZTEST_METHOD_GREATER_EQUAL : ZTEST_METHOD_ALLPASS;
 
 	qword_t *q = dmaPacket;
 	q = draw_setup_environment(q, 0, &fb[idx], &zb);
@@ -62,6 +73,18 @@ ensureGsSetup(void)
 		return;
 	gsSetupDone = true;
 
+	renderState[CULLMODE] = CULLBACK;
+	renderState[ZTESTENABLE] = 1;
+	renderState[ZWRITEENABLE] = 1;
+	renderState[VERTEXALPHA] = 0;
+	renderState[SRCBLEND] = BLENDSRCALPHA;
+	renderState[DESTBLEND] = BLENDINVSRCALPHA;
+	renderState[ALPHATESTFUNC] = ALPHAALWAYS;
+	renderState[ALPHATESTREF] = 0;
+	renderState[TEXTUREADDRESSU] = Texture::WRAP;
+	renderState[TEXTUREADDRESSV] = Texture::WRAP;
+	
+	
 	for(int i = 0; i < 2; i++){
 		fb[i].width = 640;
 		fb[i].height = 448;
@@ -80,21 +103,7 @@ ensureGsSetup(void)
 	graph_set_framebuffer_filtered(fb[1].address, 640, GS_PSM_32, 0, 0);
 	graph_enable_output();
 
-	blend_t blend;
-	blend.color1 = BLEND_COLOR_SOURCE;
-	blend.color2 = BLEND_COLOR_DEST;
-	blend.alpha  = BLEND_ALPHA_SOURCE;
-	blend.color3 = BLEND_COLOR_DEST;
-	blend.fixed_alpha = 0x80;
-
-	qword_t *q = dmaPacket;
-	q = draw_setup_environment(q, 0, &fb[drawBufIdx], &zb);
-	q = draw_primitive_xyoffset(q, 0, 2048.0f - 320.0f, 2048.0f - 224.0f);
-	q = draw_alpha_blending(q, 0, &blend);
-	q = draw_finish(q);
-	SyncDCache(dmaPacket, q);
-	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
-	dma_wait_fast();
+	bindDrawBuffer(drawBufIdx, true, true);
 }
 
 static uint64
@@ -124,12 +133,12 @@ uploadTextureToVram(Raster *raster)
 
 				SyncDCache(natras->data, natras->data + natras->dataSize);
 				dma_channel_send_normal(DMA_CHANNEL_GIF, xfer + 4, 2, 0, 0);
-				dma_wait_fast();
+				
 
 				uint32 qwc = xfer[12] & 0xFFFF;
 				void *gifData = (void*)(uintptr)xfer[13];
 				dma_channel_send_normal(DMA_CHANNEL_GIF, gifData, qwc, 0, 0);
-				dma_wait_fast();
+				
 
 				qword_t *fq = draw_finish(dmaPacket);
 				SyncDCache(dmaPacket, fq);
@@ -148,6 +157,52 @@ uploadTextureToVram(Raster *raster)
 	tex0 &= ~(0x3ULL << 35);
 	return tex0;
 }
+
+static void
+appendGsStates(qword_t *&q, uint64 tex0, bool textured, bool zTest)
+{
+	uint32 srcB = renderState[SRCBLEND];
+	uint32 dstB = renderState[DESTBLEND];
+	uint64 alphaReg;
+	if (srcB == BLENDSRCALPHA && dstB == BLENDONE) {
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	} else if(srcB == BLENDZERO && dstB == BLENDONE) {
+		alphaReg = (2ULL << 0) | (2ULL << 2) | (2ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	} else {
+		alphaReg = (0ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}
+	
+	uint32 aFunc = renderState[ALPHATESTFUNC];
+	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
+	uint64 ate = 0, atst = 1;
+	if (aFunc == ALPHAGREATEREQUAL && aRef > 0) {
+		ate = 1;
+		atst = 5;
+	} else if (aFunc == ALPHALESS) {
+		ate = 1;
+		atst = 2;
+	}
+	uint64 zte = 1;
+	uint64 ztst = zTest ? 2ULL : 1ULL;
+	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (zte << 16) | (ztst << 17);
+	
+	uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
+	uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
+	uint64 clampReg = wms | (wmt << 2);
+	
+	int32 nRegs = textured ? 6 : 3;
+	PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
+	q->dw[0] = testReg; q->dw[1] = 0x47; q++;
+	q->dw[0] = clampReg; q->dw[1] = 0x08; q++;
+	if (textured) {
+		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
+		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
+		q->dw[0] = 0; q->dw[1] = 0x3F; q++;
+	}
+}
+
 static void
 ps2BeginUpdate(Camera *cam)
 {
@@ -164,6 +219,8 @@ static void
 ps2ClearCamera(Camera *cam, RGBA *col, uint32 mode)
 {
 	ensureGsSetup();
+	if (mode & Camera::CLEARZ)
+		bindDrawBuffer(drawBufIdx, true, true);
 	qword_t *q = dmaPacket;
 	uint8 r = col ? col->red : 0;
 	uint8 g = col ? col->green : 0;
@@ -180,7 +237,7 @@ ps2ShowRaster(Raster *raster, uint32 flags)
 	dma_wait_fast();
 	graph_set_framebuffer_filtered(fb[drawBufIdx].address, 640, GS_PSM_32, 0, 0);
 	drawBufIdx = 1 - drawBufIdx;
-	bindDrawBuffer(drawBufIdx, true);
+	bindDrawBuffer(drawBufIdx, true, true);
 }
 
 static void
@@ -205,14 +262,15 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 	if(count <= 0)
 		return;
 	ensureGsSetup();
-	bindDrawBuffer(drawBufIdx, false);
+	bindDrawBuffer(drawBufIdx, false, false);
 
 	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
 	uint64 tex0 = uploadTextureToVram(texRas);
 	bool textured = (tex0 != 0);
 
 	qword_t *q = dmaPacket;
-	if(textured){
+	appendGsStates(q, tex0, textured, false);
+	/*if(textured){
 		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
 		q++;
 		q->dw[0] = tex0;
@@ -224,7 +282,7 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 		q->dw[0] = 0;
 		q->dw[1] = 0x3F; // TEXFLUSH
 		q++;
-	}
+	}*/
 
 	// PRIM: type (bits 0..2), IIP=1 (bit 3), TME=textured (bit 4), ABE=1 (bit 6)
 	uint64 gsPrim = (uint64)(prim->type & 0x7) | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
@@ -380,7 +438,9 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		return;
 
 	ensureGsSetup();
-	bindDrawBuffer(drawBufIdx, true);
+	bool zTest = renderState[ZTESTENABLE] != 0;
+	bool zWrite = renderState[ZWRITEENABLE] != 0;
+	bindDrawBuffer(drawBufIdx, zTest, zWrite);
 
 	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
 	uint64 tex0 = uploadTextureToVram(texRas);
@@ -424,7 +484,8 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	int32 limit = numIndices - 2;
 
 	qword_t *q = dmaPacket;
-	if(textured){
+	appendGsStates(q, tex0, textured, zTest);
+	/*if(textured){
 		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
 		q++;
 		q->dw[0] = tex0;
@@ -436,7 +497,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		q->dw[0] = 0;
 		q->dw[1] = 0x3F;
 		q++;
-	}
+	}*/
 
 	uint64 gsPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
 
@@ -494,8 +555,11 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			if (outOfRange)
 				continue;
 			// Backface culling
+			uint32 cull = renderState[CULLMODE];
 			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
-			if(area >= 0.0f)
+			if(cull == CULLBACK && area >= 0.0f)
+				continue;
+			if(cull == CULLFRONT && area <= 0.0f)
 				continue;
 				
 			bool alphaBlend = (tri[0]->a < 250.0f || tri[1]->a < 250.0f || tri[2]->a < 250.0f);
@@ -513,6 +577,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				triCount = 0;
 				tagPtr = q++;
 			}
+			gsPrim = triPrim;
 
 			for(int k = 0; k < 3; k++){
 				float invZ = 1.0f / tri[k]->p.z;
@@ -521,14 +586,14 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				int32 gx = (int32)((2048.0f - 320.0f + xClamped) * 16.0f);
 				int32 gy = (int32)((2048.0f - 224.0f + yClamped) * 16.0f);
 
-				float normZ = 1.0f - ((tri[k]->p.z - nearZ) / (farZ - nearZ));
+				float normZ = nearZ / tri[k]->p.z;
 				if(normZ < 0.0f) normZ = 0.0f;
 				if(normZ > 1.0f) normZ = 1.0f;
 				uint32 gz = (uint32)(normZ * 16777215.0f);
 
-				uint8 r = (uint8)((int32)tri[k]->r >> 1);
-				uint8 g = (uint8)((int32)tri[k]->g >> 1);
-				uint8 b = (uint8)((int32)tri[k]->b >> 1);
+				uint8 r = tri[k]->r > 128.0f ? 128 : (uint8)tri[k]->r;
+				uint8 g = tri[k]->g > 128.0f ? 128 : (uint8)tri[k]->g;
+				uint8 b = tri[k]->b > 128.0f ? 128 : (uint8)tri[k]->b;
 				uint8 a = (uint8)((int32)tri[k]->a >> 1);
 
 				union { float f; uint32 u; } su, tv, qv;

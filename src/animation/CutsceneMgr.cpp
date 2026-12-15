@@ -415,6 +415,10 @@ void
 CCutsceneMgr::DeleteCutsceneData(void)
 {
 	if (!ms_loaded) return;
+	
+	
+	printf("[DBG_CS] DeleteCutsceneData name=%s bCamLoaded=%d\n", ms_cutsceneName, bCamLoaded);
+
 	CTimer::Suspend();
 
 	ms_cutsceneProcessing = false;

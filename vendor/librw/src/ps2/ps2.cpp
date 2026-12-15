@@ -991,10 +991,68 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		pos = skinnedPos;
 	}
 	
-	Matrix *ltm = atomic->getFrame() ? atomic->getFrame()->getLTM() : nil;
+		Matrix *ltm = atomic->getFrame() ? atomic->getFrame()->getLTM() : nil;
+	V3d *norms = (geo->flags & Geometry::NORMALS) ? geo->morphTargets[0].normals : nil;
+
+	RGBAf ambCol = { 0.0f, 0.0f, 0.0f, 0.0f };
+	Light *dirLights[8] = { nil };
+	WorldLights wlights;
+	wlights.numDirectionals = 8;
+	wlights.directionals = dirLights;
+	wlights.numLocals = 0;
+	wlights.locals = nil;
+
+	bool hasDynLight = (norms != nil) && (geo->flags & Geometry::LIGHT) && engine->currentWorld;
+	if (engine->currentWorld) {
+		engine->currentWorld->enumerateLights(atomic, &wlights);
+		ambCol = wlights.ambient;
+	}
+
+	for (int32 i = 0; i < nVerts; i++) {
+		meshVerts[i].position = pos[i];
+		meshVerts[i].u = uv ? uv[i].u : 0.0f;
+		meshVerts[i].v = uv ? uv[i].v : 0.0f;
+
+		float lr = col ? (col[i].red / 255.0f) : 0.0f;
+		float lg = col ? (col[i].green / 255.0f) : 0.0f;
+		float lb = col ? (col[i].blue / 255.0f) : 0.0f;
+		uint8 la = col ? col[i].alpha : 255;
+
+		if (hasDynLight) {
+			V3d wn = norms[i];
+			if (ltm)
+				V3d::transformVectors(&wn, &norms[i], 1, ltm);
+			lr += ambCol.red;
+			lg += ambCol.green;
+			lb += ambCol.blue;
+			for (int32 l = 0; l < wlights.numDirectionals; l++) {
+				Light *dl = dirLights[l];
+				if (!dl || !dl->getFrame()) continue;
+				V3d ldir = dl->getFrame()->getLTM()->at;
+				float ndotl = -(wn.x * ldir.x + wn.y * ldir.y + wn.z * ldir.z);
+				if (ndotl > 0.0f) {
+					lr += dl->color.red * ndotl;
+					lg += dl->color.green * ndotl;
+					lb += dl->color.blue * ndotl;
+				}
+			}
+		} else if (!col) {
+			lr += ambCol.red;
+			lg += ambCol.green;
+			lb += ambCol.blue;
+			if (!col && ambCol.red == 0.0f && ambCol.green == 0.0f && ambCol.blue == 0.0f)
+				lr = lg = lg = 1.0f;
+		}
+
+		meshVerts[i].r = lr >= 1.0f ? 255 : (lr <= 0.0f ? 0 : (uint8)(lr * 255.0f));
+		meshVerts[i].g = lg >= 1.0f ? 255 : (lg <= 0.0f ? 0 : (uint8)(lg * 255.0f));
+		meshVerts[i].b = lb >= 1.0f ? 255 : (lb <= 0.0f ? 0 : (uint8)(lb * 255.0f));
+		meshVerts[i].a = la;
+	}
+
 	static uint16 matIndices[24576];
 	int32 numMats = geo->matList.numMaterials > 0 ? geo->matList.numMaterials : 1;
-	
+
 	for (uint16 m = 0; m < numMats; m++) {
 		int32 idxCount = 0;
 		for (int32 t = 0; t < geo->numTriangles; t++) {
@@ -1006,34 +1064,19 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		}
 		if (idxCount < 3)
 			continue;
-		
+
 		Material *mat = (m < geo->matList.numMaterials) ? geo->matList.materials[m] : nil;
-		RGBA matCol = mat ? mat->color : makeRGBA(255, 255, 255, 255);
-		
-		for (int32 i = 0; i < nVerts; i++) {
-			meshVerts[i].position = pos[i];
-			meshVerts[i].u = uv ? uv[i].u : 0.0f;
-			meshVerts[i].v = uv ? uv[i].v : 0.0f;
-			if (col) {
-				meshVerts[i].r = (uint8)((col[i].red * matCol.red) / 255);
-				meshVerts[i].g = (uint8)((col[i].green * matCol.green) / 255);
-				meshVerts[i].b = (uint8)((col[i].blue * matCol.blue) / 255);
-				meshVerts[i].a = (uint8)((col[i].alpha * matCol.alpha) / 255);
-			} else {
-				meshVerts[i].r = matCol.red;
-				meshVerts[i].g = matCol.green;
-				meshVerts[i].b = matCol.blue;
-				meshVerts[i].a = matCol.alpha;
-			}
-		}
-		
-		if (mat && mat->texture && mat->texture->raster)
+		if (mat && mat->texture && mat->texture->raster) {
+			SetRenderState(TEXTUREADDRESSU, mat->texture->getAddressU());
+			SetRenderState(TEXTUREADDRESSV, mat->texture->getAddressV());
 			SetRenderStatePtr(TEXTURERASTER, mat->texture->raster);
-		else
+		} else {
 			SetRenderStatePtr(TEXTURERASTER, nil);
+		}
 		render3DIndexedTriangles(meshVerts, nVerts, matIndices, idxCount, ltm, false);
 	}
 }
+
 	
 		
 
