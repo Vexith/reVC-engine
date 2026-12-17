@@ -968,9 +968,21 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		static Matrix boneMats[64];
 		int32 nBones = skin->numBones > 64 ? 64 : skin->numBones;
 		Matrix *invMats = (Matrix*)skin->inverseMatrices;
-		for (int32 b = 0; b < nBones; b++)
-			Matrix::mult(&boneMats[b], &invMats[b], &hier->matrices[b]);
-				
+		if (hier->flags & HAnimHierarchy::LOCALSPACEMATRICES) {
+			for (int32 b = 0; b < nBones; b++) {
+				invMats[b].flags = 0;
+				Matrix::mult(&boneMats[b], &invMats[b], &hier->matrices[b]);
+			}
+		} else {
+			Matrix invAtmMat;
+			Matrix::invert(&invAtmMat, atomic->getFrame()->getLTM());
+			Matrix tmp;
+			for (int32 b = 0; b < nBones; b++) {
+				invMats[b].flags = 0;
+				Matrix::mult(&tmp, &hier->matrices[b], &invAtmMat);
+				Matrix::mult(&boneMats[b], &invMats[b], &tmp);
+			}
+		}
 		for (int32 i = 0; i < nVerts; i++) {
 			V3d acc = { 0.0f, 0.0f, 0.0f };
 			for (int32 k = 0; k < 4; k++) {
