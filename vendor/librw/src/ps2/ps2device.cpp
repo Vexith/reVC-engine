@@ -219,21 +219,42 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 	uint64 tex0 = uploadTextureToVram(texRas);
 	bool textured = (tex0 != 0);
 
-	qword_t *q = dmaPacket;
-	if(textured){
-		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
-		q++;
-		q->dw[0] = tex0;
-		q->dw[1] = 0x06; // TEX0_1
-		q++;
-		q->dw[0] = (1ULL << 5) | (1ULL << 6);
-		q->dw[1] = 0x14; // TEX1_1
-		q++;
-		q->dw[0] = 0;
-		q->dw[1] = 0x3F; // TEXFLUSH
-		q++;
+	uint32 srcB = renderState[SRCBLEND];
+	uint32 dstB = renderState[DESTBLEND];
+	uint64 alphaReg;
+	if(srcB == BLENDSRCALPHA && dstB == BLENDONE) {
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	} else if(srcB == BLENDONE && dstB == BLENDONE) {
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (2ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	} else {
+		alphaReg = (0ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
 	}
-
+	
+	uint32 aFunc = renderState[ALPHATESTFUNC];
+	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
+	uint64 ate = 0, atst = 1;
+	if (aFunc == ALPHAGREATEREQUAL) {
+		ate = 1;
+		atst = (aRef > 0) ? 5 : 6;
+	} else if(aFunc == ALPHALESS) {
+		ate = 1;
+		atst = 2;
+	}
+	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
+	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
+	
+	qword_t *q = dmaPacket;
+	int32 nRegs = textured ? 5 : 2;
+	PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
+	q->dw[0] = testReg; q->dw[1] = 0x47; q++;
+	if (textured) {
+		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
+		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
+		q->dw[0] = 0; q->dw[1] = 0x3F; q++;
+	}
+	
 	// PRIM: type (bits 0..2), IIP=1 (bit 3), TME=textured (bit 4), ABE=1 (bit 6)
 	uint64 gsPrim = (uint64)(prim->type & 0x7) | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
 	PACK_GIFTAG(q, GIF_SET_TAG(count, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
@@ -505,8 +526,9 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
 			if(area <= 0.0f)
 				continue;
-				
-			bool alphaBlend = (tri[0]->a < 250.0f || tri[1]->a < 250.0f || tri[2]->a < 250.0f);
+			
+			bool additive = (renderState[DESTBLEND] == BLENDONE);
+			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive || (tri[0]->a < 250.0f || tri[1]->a < 250.0f || tri[2]->a < 250.0f);
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
 
 			if((q - dmaPacket) > 15000 || (triCount > 0 && triPrim != gsPrim)){
@@ -521,6 +543,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				triCount = 0;
 				tagPtr = q++;
 			}
+			gsPrim = triPrim;
 
 			for(int k = 0; k < 3; k++){
 				float invZ = 1.0f / tri[k]->p.z;
