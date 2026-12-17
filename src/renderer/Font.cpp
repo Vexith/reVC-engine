@@ -699,6 +699,11 @@ CFont::RenderFontBuffer()
 		else if (c > 155) 
 			c = '\0'; 
 
+		
+#if defined(FIX_BUGS) || defined(GTA_PS2)
+		// PS2 uses different chars for some symbols
+		if (!RenderState.bFontHalfTexture && c == 30) c = 61; // wanted star
+#endif
 		if (RenderState.slant != 0.0f)
 			textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant + RenderState.slantRefY;
 		PrintChar(textPosX, textPosY, c);
@@ -707,10 +712,6 @@ CFont::RenderFontBuffer()
 			PrintChar(textPosX + 2.0f, textPosY, c);
 			textPosX += 2.0f;
 		}
-#ifdef FIX_BUGS
-		// PS2 uses different chars for some symbols
-		if (!RenderState.bFontHalfTexture && c == 30) c = 61; // wanted star
-#endif
 		textPosX += RenderState.scaleX * GetCharacterWidth(c);
 		if (c == '\0')
 			textPosX += RenderState.fExtraSpace;

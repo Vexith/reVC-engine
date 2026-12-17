@@ -8,7 +8,7 @@ class CSprite2d
 	static float NearCamZ;	// not original
 	static int nextBufferVertex;
 	static int nextBufferIndex;
-	static RwIm2DVertex maVertices[8];
+	static RwIm2DVertex maVertices[32];
 public:
 	RwTexture *m_pTexture;
 

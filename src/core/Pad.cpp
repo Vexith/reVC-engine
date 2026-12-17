@@ -767,8 +767,8 @@ void CPad::Initialise(void)
 #ifdef GTA_PS2
 	scePadInit(0);
 
-	scePadPortOpen(0, 0, pad_dma_buf );
-	scePadPortOpen(1, 0, pad2_dma_buf );
+	scePadPortOpen(0, 0, (void*)((uintptr)pad_dma_buf | 0x20000000));
+	scePadPortOpen(1, 0, (void*)((uintptr)pad2_dma_buf | 0x20000000));
 #endif
 	for (int i = 0; i < MAX_PADS; i++)
 	{

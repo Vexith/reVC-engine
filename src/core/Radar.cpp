@@ -343,6 +343,7 @@ int LineRadarBoxCollision(CVector2D &out, const CVector2D &p1, const CVector2D &
 
 int CRadar::ClipRadarPoly(CVector2D *poly, const CVector2D *rect)
 {
+	
 	CVector2D corners[4] = {
 		CVector2D(  1.0f, -1.0f ),	// top right
 		CVector2D(  1.0f,  1.0f ),	// bottom right
@@ -448,18 +449,39 @@ ClipPolyPlane(const CVector2D *in, int nin, CVector2D *out, CVector *plane)
 
 int CRadar::ClipRadarPoly(CVector2D *poly, const CVector2D *rect)
 {
-	CVector planes[4] = {
-		CVector(-1.0f, 0.0f, 1.0f),
-		CVector( 1.0f, 0.0f, 1.0f),
-		CVector(0.0f, -1.0f, 1.0f),
-		CVector(0.0f,  1.0f, 1.0f)
-	};
-	CVector2D tmp[8];
-	int n;
-	if(n = ClipPolyPlane(rect, 4, tmp, &planes[0]), n == 0) return 0;
-	if(n = ClipPolyPlane(tmp, n, poly, &planes[1]), n == 0) return 0;
-	if(n = ClipPolyPlane(poly, n, tmp, &planes[2]), n == 0) return 0;
-	if(n = ClipPolyPlane(tmp, n, poly, &planes[3]), n == 0) return 0;
+	if(FrontEndMenuManager.m_bMenuMapActive) {
+		
+		CVector planes[4] = {
+			CVector(-1.0f, 0.0f, 1.0f),
+			CVector( 1.0f, 0.0f, 1.0f),
+			CVector(0.0f, -1.0f, 1.0f),
+			CVector(0.0f,  1.0f, 1.0f)
+		};
+		CVector2D tmp[8];
+		int n;
+		if(n = ClipPolyPlane(rect, 4, tmp, &planes[0]), n == 0) return 0;
+		if(n = ClipPolyPlane(tmp, n, poly, &planes[1]), n == 0) return 0;
+		if(n = ClipPolyPlane(poly, n, tmp, &planes[2]), n == 0) return 0;
+		if(n = ClipPolyPlane(tmp, n, poly, &planes[3]), n == 0) return 0;
+		return n;
+	}
+	
+	CVector2D bufA[24], bufB[24];
+	int n = 4;
+	for (int i = 0; i < 4; i++)
+		bufA[i] = rect[i];
+	
+	const int NUM_SIDES = 16;
+	for (int s = 0; s < NUM_SIDES; s++) {
+		float ang = s * (TWOPI / NUM_SIDES);
+		CVector pl(-Cos(ang), -Sin(ang), 0.96f);
+		n = ClipPolyPlane(bufA, n, bufB, &pl);
+		if (n == 0) return 0;
+		for (int k = 0; k < n; k++)
+			bufA[k] = bufB[k];
+	}
+	for (int i = 0; i < n; i++)
+		poly[i] = bufA[i];
 	return n;
 }
 #endif
@@ -779,11 +801,11 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 {
 	int i;
 	RwTexDictionary *txd;
-	CVector2D worldPoly[8];
+	CVector2D worldPoly[24];
 	CVector2D radarCorners[4];
-	CVector2D radarPoly[8];
-	CVector2D texCoords[8];
-	CVector2D screenPoly[8];
+	CVector2D radarPoly[24];
+	CVector2D texCoords[24];
+	CVector2D screenPoly[24];
 	int numVertices;
 	RwTexture *texture = nil;
 

@@ -12,7 +12,7 @@ float CSprite2d::NearScreenZ;
 float CSprite2d::NearCamZ;
 int CSprite2d::nextBufferVertex;
 int CSprite2d::nextBufferIndex;
-RwIm2DVertex CSprite2d::maVertices[8];
+RwIm2DVertex CSprite2d::maVertices[32];
 
 void
 CSprite2d::SetRecipNearClip(void)

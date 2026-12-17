@@ -324,18 +324,33 @@ CMenuManager::LoadAllTextures(void)
 	CStreaming::MakeSpaceFor(60*1024);
 	CStreaming::ImGonnaUseStreamingMemory();
 	CGame::TidyUpMemory(false, true);
-	int32 slot = CTxdStore::FindTxdSlot("frontend");
-	if(slot == -1)
-		slot = CTxdStore::AddTxdSlot("frontend");
+	int32 slot1 = CTxdStore::FindTxdSlot("frontend1");
+	if(slot1 == -1)
+		slot1 = CTxdStore::AddTxdSlot("frontend1");
 	printf("LOAD frontend\n");
-	CTxdStore::LoadTxd(slot, "MODELS/FRONTEND.TXD");
-	CTxdStore::SetCurrentTxd(slot);
+	CTxdStore::LoadTxd(slot1, "MODELS/FRONTEN1.TXD");
+	CTxdStore::AddRef(slot1);
+	
+	int32 slot2 = CTxdStore::FindTxdSlot("frontend2");
+	if(slot2 == -1)
+		slot2 = CTxdStore::AddTxdSlot("frontend2");
+	printf("LOAD frontend\n");
+	CTxdStore::LoadTxd(slot2, "MODELS/FRONTEN2.TXD");
+	CTxdStore::AddRef(slot2);
+	
 	CStreaming::IHaveUsedStreamingMemory();
 	CTimer::Update();
+	
+	
 
 	for(i = 0; i < NUM_SPRIRES; i++)
 	{
+		CTxdStore::SetCurrentTxd(slot1);
 		m_sprites[i].SetTexture(FrontendFilenames[i][0], FrontendFilenames[i][1]);
+		if (m_sprites[i].m_pTexture == nil) {
+			CTxdStore::SetCurrentTxd(slot2);
+			m_sprites[i].SetTexture(FrontendFilenames[i][0], FrontendFilenames[i][1]);
+		}
 		m_sprites[i].SetAddressing(rwTEXTUREADDRESSBORDER);
 	}
 
@@ -345,21 +360,28 @@ CMenuManager::LoadAllTextures(void)
 void
 CMenuManager::UnloadTextures(void)
 {
-	int32 slot;
+	
 	int32 i;
 
 	if ( !m_bTexturesLoaded )
 		return;
 
-	slot = CTxdStore::FindTxdSlot("frontend");
+	
 #ifdef FIX_BUGS
 	for(i = 0; i < NUM_SPRIRES; i++)
 		m_sprites[i].Delete();
 #endif
-
-	printf("REMOVE frontend\n");
-	CTxdStore::RemoveTxd(slot);
+	int32 slot1 = CTxdStore::FindTxdSlot("frontend1");
+	if (slot1 != -1)
+		CTxdStore::RemoveTxd(slot1);
+	int32 slot2 = CTxdStore::FindTxdSlot("frontend2");
+	if (slot2 != -1)
+		CTxdStore::RemoveTxd(slot2);
 	m_bTexturesLoaded = false;
+	
+	
+	printf("REMOVE frontend\n");
+	
 }
 
 void
