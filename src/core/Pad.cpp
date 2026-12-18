@@ -1989,86 +1989,43 @@ void CPad::Update(int16 pad)
 
 			if ((rdata[0] == 0))
 			{
-				paddata = (unsigned short) ( 0xffff ^ ((rdata[2]<<8)|rdata[3]) );
+				paddata = (unsigned short) ( 0xffff ^ ((rdata[3]<<8)|rdata[2]) );
 				rterm_id = (rdata[1]);
 
 				if ( (rterm_id>>4) == 7 ) // DUALSHOCK
 				{
-					if (!CRecordDataForGame::IsPlayingBack() && !CRecordDataForChase::ShouldThisPadBeLeftAlone(pad))
+										if (!CRecordDataForGame::IsPlayingBack() && !CRecordDataForChase::ShouldThisPadBeLeftAlone(pad))
 					{
-						#define CLAMP_AXIS(x) (((x) < 43 && (x) >= -42) ? 0 : (((x) > 0) ? (Max((x)-42, 0)*127/85) : Min((x)+42, 0)*127/85))
+						#define CLAMP_AXIS(x) (((x) < 12 && (x) >= -12) ? 0 : (((x) > 0) ? (Max((x)-12, 0)*127/115) : Min((x)+12, 0)*127/115))
 						#define FIX_AXIS(x) CLAMP_AXIS((x)-128)
 
 						tpad = paddata;
 
-						if((rterm_id&0xF) == 9){
-							NewState.DPadUp			= rdata[10];
-							NewState.DPadUp 		= Min(NewState.DPadUp*4, 255);
-							NewState.DPadDown		= rdata[11];
-							NewState.DPadDown 		= Min(NewState.DPadDown*4, 255);
-							NewState.DPadLeft		= rdata[9];
-							NewState.DPadLeft 		= Min(NewState.DPadLeft*4, 255);
-							NewState.DPadRight		= rdata[8];
-							NewState.DPadRight 		= Min(NewState.DPadRight*4, 255);
-							NewState.Triangle		= rdata[12];
-							NewState.Triangle 		= Min(NewState.Triangle*4, 255);
-							NewState.Cross			= rdata[14];
-							NewState.Cross 			= Min(NewState.Cross*4, 255);
-							NewState.Square			= rdata[15];
-							NewState.Square 		= Min(NewState.Square*4, 255);
-							NewState.Circle			= rdata[13];
-							NewState.Circle 		= Min(NewState.Circle*4, 255);
-							NewState.Start			= ( tpad & SCE_PADstart )  ? 255 : 0;
-							NewState.Select			= ( tpad & SCE_PADselect ) ? 255 : 0;
-							NewState.LeftShoulder1	= rdata[16];
-							NewState.LeftShoulder1 	= Min(NewState.LeftShoulder1*4, 255);
-							NewState.LeftShoulder2	= rdata[18];
-							NewState.LeftShoulder2 	= Min(NewState.LeftShoulder2*4, 255);
-							NewState.RightShoulder1 = rdata[17];
-							NewState.RightShoulder1	= Min(NewState.RightShoulder1*4, 255);
-							NewState.RightShoulder2 = rdata[19];
-							NewState.RightShoulder2	= Min(NewState.RightShoulder2*4, 255);
-							NewState.LeftShock		= ( tpad & SCE_PADi )	   ? 255 : 0;
-							NewState.RightShock		= ( tpad & SCE_PADj )	   ? 255 : 0;
-							NewState.RightStickX	= (short)rdata[4];
-							NewState.RightStickY	= (short)rdata[5];
-							NewState.LeftStickX		= (short)rdata[6];
-							NewState.LeftStickY		= (short)rdata[7];
+						NewState.DPadUp			= ( tpad & SCE_PADLup )	   ? 255 : 0;
+						NewState.DPadDown		= ( tpad & SCE_PADLdown )  ? 255 : 0;
+						NewState.DPadLeft		= ( tpad & SCE_PADLleft )  ? 255 : 0;
+						NewState.DPadRight		= ( tpad & SCE_PADLright ) ? 255 : 0;
+						NewState.Triangle		= ( tpad & SCE_PADRup )	   ? 255 : 0;
+						NewState.Cross			= ( tpad & SCE_PADRdown )  ? 255 : 0;
+						NewState.Square			= ( tpad & SCE_PADRleft )  ? 255 : 0;
+						NewState.Circle			= ( tpad & SCE_PADRright ) ? 255 : 0;
+						NewState.Start			= ( tpad & SCE_PADstart )  ? 255 : 0;
+						NewState.Select			= ( tpad & SCE_PADselect ) ? 255 : 0;
+						NewState.LeftShoulder1	= ( tpad & SCE_PADL1 )	   ? 255 : 0;
+						NewState.LeftShoulder2	= ( tpad & SCE_PADL2 )	   ? 255 : 0;
+						NewState.RightShoulder1 = ( tpad & SCE_PADR1 )	   ? 255 : 0;
+						NewState.RightShoulder2 = ( tpad & SCE_PADR2 )	   ? 255 : 0;
+						NewState.LeftShock		= ( tpad & SCE_PADi )	   ? 255 : 0;
+						NewState.RightShock		= ( tpad & SCE_PADj )	   ? 255 : 0;
+						NewState.RightStickX	= FIX_AXIS((short)rdata[4]);
+						NewState.RightStickY	= FIX_AXIS((short)rdata[5]);
+						NewState.LeftStickX		= FIX_AXIS((short)rdata[6]);
+						NewState.LeftStickY		= FIX_AXIS((short)rdata[7]);
 
-							NewState.RightStickX = FIX_AXIS(NewState.RightStickX);
-							NewState.RightStickY = FIX_AXIS(NewState.RightStickY);
-							NewState.LeftStickX	 = FIX_AXIS(NewState.LeftStickX);
-							NewState.LeftStickY	 = FIX_AXIS(NewState.LeftStickY);
-						}else{
-							NewState.DPadUp			= ( tpad & SCE_PADLup )	   ? 255 : 0;
-							NewState.DPadDown		= ( tpad & SCE_PADLdown )  ? 255 : 0;
-							NewState.DPadLeft		= ( tpad & SCE_PADLleft )  ? 255 : 0;
-							NewState.DPadRight		= ( tpad & SCE_PADLright ) ? 255 : 0;
-							NewState.Triangle		= ( tpad & SCE_PADRup )	   ? 255 : 0;
-							NewState.Cross			= ( tpad & SCE_PADRdown )  ? 255 : 0;
-							NewState.Square			= ( tpad & SCE_PADRleft )  ? 255 : 0;
-							NewState.Circle			= ( tpad & SCE_PADRright ) ? 255 : 0;
-							NewState.Start			= ( tpad & SCE_PADstart )  ? 255 : 0;
-							NewState.Select			= ( tpad & SCE_PADselect ) ? 255 : 0;
-							NewState.LeftShoulder1	= ( tpad & SCE_PADL1 )	   ? 255 : 0;
-							NewState.LeftShoulder2	= ( tpad & SCE_PADL2 )	   ? 255 : 0;
-							NewState.RightShoulder1 = ( tpad & SCE_PADR1 )	   ? 255 : 0;
-							NewState.RightShoulder2 = ( tpad & SCE_PADR2 )	   ? 255 : 0;
-							NewState.LeftShock		= ( tpad & SCE_PADi )	   ? 255 : 0;
-							NewState.RightShock		= ( tpad & SCE_PADj )	   ? 255 : 0;
-							NewState.RightStickX	= (short)rdata[4];
-							NewState.RightStickY	= (short)rdata[5];
-							NewState.LeftStickX		= (short)rdata[6];
-							NewState.LeftStickY		= (short)rdata[7];
-
-							NewState.RightStickX = FIX_AXIS(NewState.RightStickX);
-							NewState.RightStickY = FIX_AXIS(NewState.RightStickY);
-							NewState.LeftStickX	 = FIX_AXIS(NewState.LeftStickX);
-							NewState.LeftStickY	 = FIX_AXIS(NewState.LeftStickY);
-						}
 						#undef FIX_AXIS
 						#undef CLAMP_AXIS
 					}
+
 				}
 				else if ( (rterm_id>>4) == 4 ) // Controller (digital)
 				{

@@ -767,7 +767,10 @@ MatPipeline::collectData(Geometry *g, InstanceData *inst, Mesh *m, uint8 *data[]
 	PipeAttribute *a;
 	InstMeshInfo im = getInstMeshInfo(this, g, m);
 
-	uint8 *raw = rwNewT(uint8, im.vertexSize*m->numIndices, MEMDUR_EVENT | ID_GEOMETRY);
+	uint32 totalBytes = im.vertexSize * m->numIndices;
+	uint8 *raw = rwNewT(uint8, totalBytes > 0 ? totalBytes : 16, MEMDUR_EVENT | ID_GEOMETRY);
+	if(totalBytes > 0)
+		memset(raw, 0, totalBytes);
 	uint8 *dp = raw;
 	for(uint i = 0; i < nelem(this->attribs); i++)
 		if((a = this->attribs[i])) {
@@ -783,30 +786,117 @@ MatPipeline::collectData(Geometry *g, InstanceData *inst, Mesh *m, uint8 *data[]
 	memcpy(datap, data, sizeof(datap));
 
 	uint32 overlap = g->meshHeader->flags == 1 ? 2 : 0;
-	uint32 *p = (uint32*)inst->data;
-	if(im.numBrokenAttribs == 0)
-		p += 4;
-	for(uint32 j = 0; j < im.numBatches; j++){
-		uint32 nverts = j < im.numBatches-1 ? im.batchVertCount :
-		                                      im.lastBatchVertCount;
-		for(uint i = 0; i < nelem(this->attribs); i++)
-			if((a = this->attribs[i]) && a->attrib & AT_RW)
-				p += 8;
-		if(im.numBrokenAttribs)
-			p += 4;
-		for(uint i = 0; i < nelem(this->attribs); i++)
-			if((a = this->attribs[i]) && (a->attrib & AT_RW) == 0){
-				uint32 asz = attribSize(a->attrib);
-				p += 4;
-				if((p[-1] & 0xff004000) != a->attrib){
-					fprintf(stderr, "unexpected unpack: %08x %08x\n", p[-1], a->attrib);
-					assert(0 && "unexpected unpack\n");
-				}
-				memcpy(datap[i], p, asz*nverts);
-				datap[i] += asz*(nverts-overlap);
-				p += QWC(asz*nverts)*4;
+	uint32 *dma = (uint32*)inst->data;
+	uint32 *endDma = (uint32*)(inst->data + inst->dataSize);
+	uint32 batchVerts = 0;
+
+	while(dma + 4 <= endDma){
+		uint32 dmaId = dma[0] & 0x70000000;
+		uint32 qwc = dma[0] & 0xFFFF;
+		uint32 *vifStart = nil;
+		uint32 *vifEnd = nil;
+		uint32 *nextDma = nil;
+
+		if(dmaId == DMAcnt){
+			vifStart = dma + 2;
+			vifEnd = dma + 4 + qwc * 4;
+			nextDma = vifEnd;
+		}else if(dmaId == DMAref){
+			vifStart = dma + 2;
+			vifEnd = dma + 4;
+			nextDma = dma + 4;
+			uint32 *refData = (uint32*)(uintptr)dma[1];
+			// Processa inline VIF do DMAref + payload referenciado
+			uint32 *p = vifStart;
+			while(p < vifEnd){
+				uint32 w = *p++;
+				if((w & 0x60000000) == VIF_UNPACK){
+					uint32 nverts = (w >> 16) & 0xFF;
+					if(nverts == 0) nverts = 256;
+					uint32 idx = w & 0xF;
+					uint32 uBytes = (((w >> 26) & 3) + 1) * (1 << (2 - ((w >> 24) & 3)));
+					uint32 words = (uBytes * nverts + 3) >> 2;
+					if(idx < nelem(this->attribs) && (a = this->attribs[idx]) && (a->attrib & AT_RW) == 0){
+						uint32 asz = attribSize(a->attrib);
+						if(a == &attribXYZ && (w & 0xff004000) == 0x6C000000){
+							float *dst = (float*)datap[idx];
+							float *src = (float*)refData;
+							for(uint32 v = 0; v < nverts; v++){
+								dst[v*3+0] = src[v*4+0];
+								dst[v*3+1] = src[v*4+1];
+								dst[v*3+2] = src[v*4+2];
+							}
+						}else{
+							uint32 copyBytes = asz * nverts;
+							if(copyBytes > words * 4) copyBytes = words * 4;
+							memcpy(datap[idx], refData, copyBytes);
+						}
+						batchVerts = nverts;
+					}
+					break;
+				}else if((w & 0x7F000000) == VIF_STMASK) p += 1;
+				else if((w & 0x7F000000) == VIF_STROW || (w & 0x7F000000) == VIF_STCOL) p += 4;
 			}
-		p += 4;
+			dma = nextDma;
+			continue;
+		}else if(dmaId == DMAret){
+			vifStart = dma + 2;
+			vifEnd = dma + 4 + qwc * 4;
+			nextDma = nil;
+		}else{
+			break;
+		}
+
+		if(vifEnd > endDma) vifEnd = endDma;
+		uint32 *p = vifStart;
+		while(p < vifEnd){
+			uint32 w = *p++;
+			if((w & 0x60000000) == VIF_UNPACK){
+				uint32 nverts = (w >> 16) & 0xFF;
+				if(nverts == 0) nverts = 256;
+				uint32 idx = w & 0xF;
+				uint32 shift = (w >> 24) & 3;
+				uint32 elemBytes = (shift == 0) ? 4 : (shift == 1 ? 2 : (shift == 2 ? 1 : 2));
+				uint32 uBytes = (((w >> 26) & 3) + 1) * elemBytes;
+				uint32 words = (uBytes * nverts + 3) >> 2;
+				if(idx < nelem(this->attribs) && (a = this->attribs[idx]) && (a->attrib & AT_RW) == 0){
+					uint32 asz = attribSize(a->attrib);
+					if(a == &attribXYZ && (w & 0xff004000) == 0x6C000000){
+						float *dst = (float*)datap[idx];
+						float *src = (float*)p;
+						for(uint32 v = 0; v < nverts; v++){
+							dst[v*3+0] = src[v*4+0];
+							dst[v*3+1] = src[v*4+1];
+							dst[v*3+2] = src[v*4+2];
+						}
+					}else{
+						uint32 copyBytes = asz * nverts;
+						if(copyBytes > words * 4) copyBytes = words * 4;
+						memcpy(datap[idx], p, copyBytes);
+					}
+					batchVerts = nverts;
+				}
+				p += words;
+			}else{
+				uint32 cmd = w & 0x7F000000;
+				if(cmd == VIF_STMASK) p += 1;
+				else if(cmd == VIF_STROW || cmd == VIF_STCOL) p += 4;
+				else if(cmd == VIF_MPG) p += ((w >> 16) & 0xFF) * 2;
+				else if(cmd == VIF_DIRECT || cmd == VIF_DIRECTHL) p += (w & 0xFFFF) * 4;
+				else if(cmd == VIF_MSCAL || cmd == VIF_MSCALF || cmd == VIF_MSCNT){
+					if(batchVerts > overlap){
+						for(uint i = 0; i < nelem(this->attribs); i++)
+							if((a = this->attribs[i]) && (a->attrib & AT_RW) == 0)
+								datap[i] += attribSize(a->attrib) * (batchVerts - overlap);
+					}
+					batchVerts = 0;
+				}
+			}
+		}
+
+		if(nextDma == nil)
+			break;
+		dma = nextDma;
 	}
 	return raw;
 }
@@ -874,8 +964,11 @@ printVertCounts(InstanceData *inst, int flag)
 static void
 objUninstance(rw::ObjPipeline *rwpipe, Atomic *atomic)
 {
+
 	ObjPipeline *pipe = (ObjPipeline*)rwpipe;
 	Geometry *geo = atomic->geometry;
+	if (geo->instData == nil)
+		return;
 	if((geo->flags & Geometry::NATIVE) == 0)
 		return;
 	assert(geo->instData != nil);
@@ -1048,12 +1141,10 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 					lb += dl->color.blue * ndotl;
 				}
 			}
-		} else if (!col) {
-			lr += ambCol.red;
-			lg += ambCol.green;
-			lb += ambCol.blue;
-			if (!col && ambCol.red == 0.0f && ambCol.green == 0.0f && ambCol.blue == 0.0f)
-				lr = lg = lg = 1.0f;
+		} else {
+			lr += ambCol.red > 0.28f ? ambCol.red : 0.28f;
+			lg += ambCol.green > 0.28f ? ambCol.green : 0.28f;
+			lb += ambCol.blue > 0.32f ? ambCol.blue : 0.32f;
 		}
 
 		meshVerts[i].r = lr >= 1.0f ? 255 : (lr <= 0.0f ? 0 : (uint8)(lr * 255.0f));

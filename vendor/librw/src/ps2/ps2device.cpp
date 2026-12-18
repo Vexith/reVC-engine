@@ -104,7 +104,155 @@ ensureGsSetup(void)
 	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
 	dma_wait_fast();
 }
+static void
+uploadNonNewStyleTexture(Raster *raster, Ps2Raster *natras, uint32 tbp, uint32 cbp)
+{
+	uint64 tex0 = natras->tex0;
+	uint32 psm  = (uint32)((tex0 >> 20) & 0x3F);
+	uint32 tbw  = (uint32)((tex0 >> 14) & 0x3F);
 
+	int32 w = raster->width;
+	int32 h = raster->height;
+	int32 depth = raster->depth;
+
+	int32 minW = 8, minH = 1;
+	switch(psm){
+	case 0x0: // PSMCT32
+		minW = 2; minH = 1; break;
+	case 0x2: // PSMCT16
+	case 0xA: // PSMCT16S
+		minW = 4; minH = 1; break;
+	case 0x13: // PSMT8
+		minW = 8; minH = 1;
+		if(natras->flags & Ps2Raster::SWIZZLED8){ minW = 16; minH = 4; }
+		break;
+	case 0x14: // PSMT4
+		minW = 8; minH = 1;
+		if(natras->flags & Ps2Raster::SWIZZLED4){ minW = 32; minH = 4; }
+		break;
+	default:
+		minW = 8; minH = 1; break;
+	}
+	int32 mipw = w < minW ? minW : w;
+	int32 miph = h < minH ? minH : h;
+
+	uint32 dst_psm = psm;
+	uint32 dst_tbw = tbw;
+	uint32 reg_w = (uint32)mipw;
+	uint32 reg_h = (uint32)miph;
+
+	if((natras->flags & Ps2Raster::SWIZZLED8) && psm == 0x13){
+		dst_psm = 0;   // PSMCT32
+		dst_tbw = tbw / 2;
+		reg_w = (uint32)(mipw / 2);
+		reg_h = (uint32)(miph / 2);
+	}else if((natras->flags & Ps2Raster::SWIZZLED4) && psm == 0x14){
+		dst_psm = 2;   // PSMCT16
+		dst_tbw = tbw / 2;
+		reg_w = (uint32)(mipw / 2);
+		reg_h = (uint32)(miph / 2);
+	}
+
+	uint32 base_bytes = (uint32)((mipw * miph * depth / 8 + 15) & ~15);
+	if(base_bytes > natras->pixelSize)
+		base_bytes = natras->pixelSize;
+	uint32 sz_qwords = base_bytes / 16;
+	if(sz_qwords > 15000)   // nao cabe no dmaPacket com seguranca
+		sz_qwords = 15000;
+
+	// BITBLTBUF: low32 = src(SBW,SPSM), high32 = dst(DBP,DBW,DPSM)
+	uint32 src_low  = (dst_psm << 24) | (dst_tbw << 16) | 0;
+	uint32 dst_high = (dst_psm << 24) | (dst_tbw << 16) | (tbp & 0x3FFF);
+
+	qword_t *q = dmaPacket;
+
+	// BITBLTBUF (0x50)
+	PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = ((uint64)src_low) | ((uint64)dst_high << 32);
+	q->dw[1] = 0x50;
+	q++;
+
+	// TRXPOS (0x51)
+	PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = 0;
+	q->dw[1] = 0x51;
+	q++;
+
+	// TRXREG (0x52)
+	PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = (uint64)reg_w | ((uint64)reg_h << 32);
+	q->dw[1] = 0x52;
+	q++;
+
+	// TRXDIR (0x53) = host->local
+	PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = 0;
+	q->dw[1] = 0x53;
+	q++;
+
+	// IMAGE tag + dados do nivel base
+	PACK_GIFTAG(q, GIF_SET_TAG(sz_qwords, 0, 0, 0, GIF_FLG_IMAGE, 0), 0);
+	q++;
+	memcpy(q, natras->data, base_bytes);
+	q += sz_qwords;
+
+	// Paleta (se houver)
+	if(cbp != 0 && natras->paletteSize > 0 && raster->palette){
+		uint32 cpsm = (uint32)((tex0 >> 51) & 0xF);
+		uint32 palW = (raster->format & Raster::PAL8) ? 16 : 8;
+		uint32 palH = (raster->format & Raster::PAL8) ? 16 : 2;
+		uint32 pal_bytes = natras->paletteSize;
+		uint32 psz_qwords = pal_bytes / 16;
+		if(psz_qwords > 15000)
+			psz_qwords = 15000;
+
+		uint32 p_src_low = (cpsm << 24) | (1 << 16);
+		uint32 p_dst_high = (cpsm << 24) | (1 << 16) | (cbp & 0x3FFF);
+
+		// BITBLTBUF (0x50)
+		PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = ((uint64)p_src_low) | ((uint64)p_dst_high << 32);
+		q->dw[1] = 0x50;
+		q++;
+
+		// TRXPOS (0x51)
+		PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = 0;
+		q->dw[1] = 0x51;
+		q++;
+
+		// TRXREG (0x52)
+		PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = (uint64)palW | ((uint64)palH << 32);
+		q->dw[1] = 0x52;
+		q++;
+
+		// TRXDIR (0x53) = host->local
+		PACK_GIFTAG(q, GIF_SET_TAG(1, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = 0;
+		q->dw[1] = 0x53;
+		q++;
+
+		// IMAGE tag + paleta
+		PACK_GIFTAG(q, GIF_SET_TAG(psz_qwords, 0, 0, 0, GIF_FLG_IMAGE, 0), 0);
+		q++;
+		memcpy(q, (uint8*)raster->palette, pal_bytes);
+		q += psz_qwords;
+	}
+
+	q = draw_finish(q);
+	SyncDCache(dmaPacket, q);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+	dma_wait_fast();
+}
 static uint64
 uploadTextureToVram(Raster *raster)
 {
@@ -147,6 +295,8 @@ uploadTextureToVram(Raster *raster)
 				xfer[9] = savedXfer9;
 				xfer += 16;
 			}
+		} else {
+			uploadNonNewStyleTexture(raster, natras, tbp, cbp);
 		}
 	}
 
@@ -172,19 +322,34 @@ static void
 ps2ClearCamera(Camera *cam, RGBA *col, uint32 mode)
 {
 	ensureGsSetup();
+	if (mode & Camera::CLEARZ) {
+		lastBufIdx = -1;
+		zb.enable = DRAW_ENABLE;
+		zb.mask = 0;
+		zb.method = ZTEST_METHOD_ALLPASS;
+		qword_t *q = dmaPacket;
+		q = draw_setup_environment(q, 0, &fb[drawBufIdx], &zb);
+		q = draw_finish(q);
+		SyncDCache(dmaPacket, q);
+		dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
+		dma_wait_fast();
+	}
 	qword_t *q = dmaPacket;
 	uint8 r = col ? col->red : 0;
 	uint8 g = col ? col->green : 0;
 	uint8 b = col ? col->blue : 0;
 	q = draw_clear(q, 0, 2048.0f - 320.0f, 2048.0f - 224.0f, 640.0f, 448.0f, r, g, b);
 	q = draw_finish(q);
+	SyncDCache(dmaPacket, q);
 	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
 	dma_wait_fast();
+	if (mode & Camera::CLEARZ)
+		bindDrawBuffer(drawBufIdx, true);
 }
-
 static void
 ps2ShowRaster(Raster *raster, uint32 flags)
 {
+	
 	dma_wait_fast();
 	graph_set_framebuffer_filtered(fb[drawBufIdx].address, 640, GS_PSM_32, 0, 0);
 	drawBufIdx = 1 - drawBufIdx;
@@ -407,9 +572,10 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	Camera *cam = engine->currentCamera;
 	if(!cam)
 		return;
-
+	
 	ensureGsSetup();
-	bindDrawBuffer(drawBufIdx, true);
+	bool zWrite = (renderState[ZWRITEENABLE] != 0) && (renderState[DESTBLEND] != BLENDONE);
+	bindDrawBuffer(drawBufIdx, zWrite);
 
 	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
 	uint64 tex0 = uploadTextureToVram(texRas);
@@ -452,24 +618,49 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	int32 step = isTriStrip ? 1 : 3;
 	int32 limit = numIndices - 2;
 
-	qword_t *q = dmaPacket;
-	if(textured){
-		PACK_GIFTAG(q, GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
-		q++;
-		q->dw[0] = tex0;
-		q->dw[1] = 0x06;
-		q++;
-		q->dw[0] = (1ULL << 5) | (1ULL << 6);
-		q->dw[1] = 0x14;
-		q++;
-		q->dw[0] = 0;
-		q->dw[1] = 0x3F;
-		q++;
+	uint32 srcB = renderState[SRCBLEND];
+	uint32 dstB = renderState[DESTBLEND];
+	uint64 alphaReg;
+	if(srcB == BLENDSRCALPHA && dstB == BLENDONE){
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else if(srcB == BLENDONE && dstB == BLENDONE){
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (2ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else if(srcB == BLENDZERO && dstB == BLENDINVSRCCOLOR){
+		alphaReg = (2ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else{
+		alphaReg = (0ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
 	}
+
+	uint32 aFunc = renderState[ALPHATESTFUNC];
+	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
+	uint64 ate = 0, atst = 1;
+	if(aFunc == ALPHAGREATEREQUAL){
+		ate = 1;
+		atst = (aRef > 0) ? 5 : 6;
+	}else if(aFunc == ALPHALESS){
+		ate = 1;
+		atst = 2;
+	}
+	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
+	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
+
+	qword_t *q = dmaPacket;
+	int32 nRegs = textured ? 5 : 2;
+	PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	q++;
+	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
+	q->dw[0] = testReg;  q->dw[1] = 0x47; q++;
+	if(textured){
+		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
+		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
+		q->dw[0] = 0; q->dw[1] = 0x3F; q++;
+	}
+
 
 	uint64 gsPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
 
 	int32 triCount = 0;
+	
 	qword_t *tagPtr = q++;
 
 	for(int32 i = 0; i < limit; i += step){
@@ -510,21 +701,17 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		for(int32 t = 1; t < nClip - 1; t++){
 			const ClipVert *tri[3] = { &poly[0], &poly[t], &poly[t + 1] };
 			float sx[3], sy[3];
-			bool outOfRange = false;
 			for(int k = 0; k < 3; k++){
 				float invZ = 1.0f / tri[k]->p.z;
 				sx[k] = 320.0f + tri[k]->p.x * invZ * invVwX;
 				sy[k] = 224.0f - tri[k]->p.y * invZ * invVwY;
-				if(sx[k] < -1700.0f || sx[k] > 2300.0f || sy[k] < -1800.0f || sy[k] > 2200.0f) {
-					outOfRange = true;
-					break;
 				}
-			}
-			if (outOfRange)
-				continue;
+			
+			
 			// Backface culling
+			uint32 cull = renderState[CULLMODE];
 			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
-			if(area <= 0.0f)
+			if(area == 0.0f)
 				continue;
 			
 			bool additive = (renderState[DESTBLEND] == BLENDONE);
@@ -547,8 +734,8 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 
 			for(int k = 0; k < 3; k++){
 				float invZ = 1.0f / tri[k]->p.z;
-				float xClamped = sx[k] < -1024.0f ? -1024.0f : (sx[k] > 1664.0f ? 1664.0f : sx[k]);
-				float yClamped = sy[k] < -1024.0f ? -1024.0f : (sy[k] > 1472.0f ? 1472.0f : sy[k]);
+				float xClamped = sx[k] < -1720.0f ? -1720.0f : (sx[k] > 2360.0f ? 2360.0f : sx[k]);
+				float yClamped = sy[k] < -1816.0f ? -1816.0f : (sy[k] > 2264.0f ? 2264.0f : sy[k]);
 				int32 gx = (int32)((2048.0f - 320.0f + xClamped) * 16.0f);
 				int32 gy = (int32)((2048.0f - 224.0f + yClamped) * 16.0f);
 
@@ -557,9 +744,14 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				if(normZ > 1.0f) normZ = 1.0f;
 				uint32 gz = (uint32)(normZ * 16777215.0f);
 
-				uint8 r = (uint8)((int32)tri[k]->r >> 1);
-				uint8 g = (uint8)((int32)tri[k]->g >> 1);
-				uint8 b = (uint8)((int32)tri[k]->b >> 1);
+				float br = tri[k]->r * 1.5f;
+				float bg = tri[k]->g * 1.5f;
+				float bb = tri[k]->b * 1.5f;
+				
+				
+				uint8 r = br > 128.0f ? 128 : (uint8)br;
+				uint8 g = bg > 128.0f ? 128 : (uint8)bg;
+				uint8 b = bb > 128.0f ? 128 : (uint8)bb;
 				uint8 a = (uint8)((int32)tri[k]->a >> 1);
 
 				union { float f; uint32 u; } su, tv, qv;

@@ -637,7 +637,7 @@ CdStreamAddImage(char const *path)
 	}
 
 	if ( gImgFiles[gNumImages] == -1 ) {
-		assert(false);
+		//assert(false);
 		return false;
 	}
 
