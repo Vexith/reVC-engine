@@ -398,10 +398,10 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 	uint32 aFunc = renderState[ALPHATESTFUNC];
 	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
 	uint64 ate = 0, atst = 1;
-	if (aFunc == ALPHAGREATEREQUAL) {
+	if (textured && aFunc == ALPHAGREATEREQUAL) {
 		ate = 1;
 		atst = (aRef > 0) ? 5 : 6;
-	} else if(aFunc == ALPHALESS) {
+	} else if(textured && aFunc == ALPHALESS) {
 		ate = 1;
 		atst = 2;
 	}
@@ -698,24 +698,69 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		if(nClip < 3)
 			continue;
 
-		for(int32 t = 1; t < nClip - 1; t++){
-			const ClipVert *tri[3] = { &poly[0], &poly[t], &poly[t + 1] };
-			float sx[3], sy[3];
-			for(int k = 0; k < 3; k++){
-				float invZ = 1.0f / tri[k]->p.z;
-				sx[k] = 320.0f + tri[k]->p.x * invZ * invVwX;
-				sy[k] = 224.0f - tri[k]->p.y * invZ * invVwY;
+				struct ScrVert {
+			float sx, sy, invZ, uOverZ, vOverZ, r, g, b, a;
+		};
+		ScrVert sbA[12], sbB[12];
+		int32 sn = nClip;
+		bool need2DClip = false;
+		for(int32 k = 0; k < nClip; k++){
+			float iz = 1.0f / poly[k].p.z;
+			sbA[k].sx = 320.0f + poly[k].p.x * iz * invVwX;
+			sbA[k].sy = 224.0f - poly[k].p.y * iz * invVwY;
+			sbA[k].invZ = iz;
+			sbA[k].uOverZ = poly[k].u * iz;
+			sbA[k].vOverZ = poly[k].v * iz;
+			sbA[k].r = poly[k].r;
+			sbA[k].g = poly[k].g;
+			sbA[k].b = poly[k].b;
+			sbA[k].a = poly[k].a;
+			if(sbA[k].sx < -1600.0f || sbA[k].sx > 2240.0f || sbA[k].sy < -1700.0f || sbA[k].sy > 2140.0f)
+				need2DClip = true;
+		}
+		if(need2DClip){
+			const float limits[4] = { -1600.0f, 2240.0f, -1700.0f, 2140.0f };
+			for(int edge = 0; edge < 4 && sn >= 3; edge++){
+				int32 outN = 0;
+				for(int32 k = 0; k < sn; k++){
+					const ScrVert &cur = sbA[k];
+					const ScrVert &prev = sbA[(k + sn - 1) % sn];
+					float cVal = (edge < 2) ? cur.sx : cur.sy;
+					float pVal = (edge < 2) ? prev.sx : prev.sy;
+					bool cIn = (edge & 1) ? (cVal <= limits[edge]) : (cVal >= limits[edge]);
+					bool pIn = (edge & 1) ? (pVal <= limits[edge]) : (pVal >= limits[edge]);
+					if(cIn != pIn){
+						float t = (limits[edge] - pVal) / (cVal - pVal);
+						ScrVert &nv = sbB[outN++];
+						nv.sx = prev.sx + t * (cur.sx - prev.sx);
+						nv.sy = prev.sy + t * (cur.sy - prev.sy);
+						nv.invZ = prev.invZ + t * (cur.invZ - prev.invZ);
+						nv.uOverZ = prev.uOverZ + t * (cur.uOverZ - prev.uOverZ);
+						nv.vOverZ = prev.vOverZ + t * (cur.vOverZ - prev.vOverZ);
+						nv.r = prev.r + t * (cur.r - prev.r);
+						nv.g = prev.g + t * (cur.g - prev.g);
+						nv.b = prev.b + t * (cur.b - prev.b);
+						nv.a = prev.a + t * (cur.a - prev.a);
+					}
+					if(cIn)
+						sbB[outN++] = cur;
 				}
-			
-			
-			// Backface culling
-			uint32 cull = renderState[CULLMODE];
-			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
+				sn = outN;
+				for(int32 k = 0; k < sn; k++)
+					sbA[k] = sbB[k];
+			}
+		}
+		if(sn < 3)
+			continue;
+
+		for(int32 t = 1; t < sn - 1; t++){
+			const ScrVert *tri[3] = { &sbA[0], &sbA[t], &sbA[t + 1] };
+			float area = (tri[1]->sx - tri[0]->sx) * (tri[2]->sy - tri[0]->sy) - (tri[1]->sy - tri[0]->sy) * (tri[2]->sx - tri[0]->sx);
 			if(area == 0.0f)
 				continue;
-			
+
 			bool additive = (renderState[DESTBLEND] == BLENDONE);
-			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive || (tri[0]->a < 250.0f || tri[1]->a < 250.0f || tri[2]->a < 250.0f);
+			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
 
 			if((q - dmaPacket) > 15000 || (triCount > 0 && triPrim != gsPrim)){
@@ -733,13 +778,10 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			gsPrim = triPrim;
 
 			for(int k = 0; k < 3; k++){
-				float invZ = 1.0f / tri[k]->p.z;
-				float xClamped = sx[k] < -1720.0f ? -1720.0f : (sx[k] > 2360.0f ? 2360.0f : sx[k]);
-				float yClamped = sy[k] < -1816.0f ? -1816.0f : (sy[k] > 2264.0f ? 2264.0f : sy[k]);
-				int32 gx = (int32)((2048.0f - 320.0f + xClamped) * 16.0f);
-				int32 gy = (int32)((2048.0f - 224.0f + yClamped) * 16.0f);
+				int32 gx = (int32)((2048.0f - 320.0f + tri[k]->sx) * 16.0f);
+				int32 gy = (int32)((2048.0f - 224.0f + tri[k]->sy) * 16.0f);
 
-				float normZ = nearZ / tri[k]->p.z;
+				float normZ = nearZ * tri[k]->invZ;
 				if(normZ < 0.0f) normZ = 0.0f;
 				if(normZ > 1.0f) normZ = 1.0f;
 				uint32 gz = (uint32)(normZ * 16777215.0f);
@@ -747,17 +789,15 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				float br = tri[k]->r * 1.5f;
 				float bg = tri[k]->g * 1.5f;
 				float bb = tri[k]->b * 1.5f;
-				
-				
 				uint8 r = br > 128.0f ? 128 : (uint8)br;
 				uint8 g = bg > 128.0f ? 128 : (uint8)bg;
 				uint8 b = bb > 128.0f ? 128 : (uint8)bb;
 				uint8 a = (uint8)((int32)tri[k]->a >> 1);
 
 				union { float f; uint32 u; } su, tv, qv;
-				su.f = tri[k]->u * invZ;
-				tv.f = tri[k]->v * invZ;
-				qv.f = invZ;
+				su.f = tri[k]->uOverZ;
+				tv.f = tri[k]->vOverZ;
+				qv.f = tri[k]->invZ;
 
 				q->dw[0] = ((uint64)tv.u << 32) | (uint64)su.u;
 				q->dw[1] = (uint64)qv.u;

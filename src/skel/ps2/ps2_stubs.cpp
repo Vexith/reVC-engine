@@ -77,10 +77,46 @@ void cDMAudio::ReleaseDigitalHandle(void) {}
 void cDMAudio::ReacquireDigitalHandle(void) {}
 
 namespace WorldRender {
+   struct BlendEntry {
+      RpAtomic *atomic;
+      int fadeAlpha;
+   };
+   static BlendEntry blendList[3][1024];
    int numBlendInsts[3] = {0, 0, 0};
-   void AtomicFirstPass(RpAtomic *atomic, int pass) { RpAtomicRender(atomic); }
-   void RenderBlendPass(int pass) {}
-   void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) { RpAtomicRender(atomic); }
+
+   void AtomicFirstPass(RpAtomic *atomic, int pass) {
+      if (!atomic || !atomic->geometry) return;
+      RpGeometry *geo = atomic->geometry;
+      bool hasAlpha = (geo->flags & rpGEOMETRYPRELIT) != 0;
+      for (int32 i = 0; i < geo->matList.numMaterials; i++) {
+         RpMaterial *m = geo->matList.materials[i];
+         if (m && (m->color.alpha != 255 || (m->texture && m->texture->raster && (m->texture->raster->format & 0xF00) != rw::Raster::C565 && (m->texture->raster->format & 0xF00) != rw::Raster::C888))) {
+            hasAlpha = true;
+            break;
+         }
+      }
+      RpAtomicRender(atomic);
+      if (hasAlpha && pass >= 0 && pass < 3 && numBlendInsts[pass] < 1024) {
+         blendList[pass][numBlendInsts[pass]].atomic = atomic;
+         blendList[pass][numBlendInsts[pass]].fadeAlpha = 255;
+         numBlendInsts[pass]++;
+      }
+   }
+
+   void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha) {
+      if (!atomic || pass < 0 || pass >= 3 || numBlendInsts[pass] >= 1024) return;
+      blendList[pass][numBlendInsts[pass]].atomic = atomic;
+      blendList[pass][numBlendInsts[pass]].fadeAlpha = fadeAlpha;
+      numBlendInsts[pass]++;
+   }
+
+   void RenderBlendPass(int pass) {
+      if (pass < 0 || pass >= 3) return;
+      for (int i = 0; i < numBlendInsts[pass]; i++) {
+         if (blendList[pass][i].fadeAlpha >= 128)
+            RpAtomicRender(blendList[pass][i].atomic);
+      }
+   }
 }
 
 namespace CustomPipes {
