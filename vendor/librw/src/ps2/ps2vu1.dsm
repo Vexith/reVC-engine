@@ -1,0 +1,85 @@
+.vu
+
+.globl vu1_static_code
+.globl vu1_static_code_end
+
+.section .rodata
+.align 4
+
+vu1_static_code:
+
+vu1_init:
+	nop				iaddiu	vi10, vi00, 0x3D0
+	nop				lq.xyzw	vf20, 0(vi10)
+	nop				lq.xyzw	vf21, 1(vi10)
+	nop				lq.xyzw	vf22, 2(vi10)
+	nop				lq.xyzw	vf23, 3(vi10)
+	nop				lq.xyzw	vf24, 4(vi10)
+	nop				lq.xyzw	vf25, 5(vi10)
+	nop				lq.xyzw	vf26, 6(vi10)
+	nop				lq.xyzw	vf27, 7(vi10)
+	nop				lq.xyzw	vf28, 8(vi10)
+	nop				iaddiu	vi11, vi00, 0x220
+
+vu1_batch_start:
+	nop				xitop	vi02
+	nop				xtop	vi01
+	nop				move.xyzw vf29, vf28
+	nop				iaddiu	vi04, vi00, 0x8000
+	nop				ior	vi04, vi02, vi04
+	nop				sq.xyzw	vf29, 0(vi11)
+	nop				isw.x	vi04, 0(vi11)
+	nop				iaddiu	vi03, vi11, 1
+	nop				ibeq	vi02, vi00, vu1_kick
+	nop				nop
+
+vu1_vert_loop:
+	nop				lq.xyzw	vf01, 0(vi01)
+	mulax.xyzw ACC, vf20, vf01x	lq.xyzw	vf02, 1(vi01)
+	madday.xyzw ACC, vf21, vf01y	lq.xyzw	vf03, 2(vi01)
+	maddaz.xyzw ACC, vf22, vf01z	lq.xyzw	vf04, 3(vi01)
+	maddw.xyzw vf05, vf23, vf00w	nop
+	maxz.w vf05w, vf05w, vf24z	nop
+	itof0.xyzw vf03, vf03		div	Q, vf00w, vf05w
+	itof0.xyz vf04, vf04		loi	0.007874016
+	muli.xyz vf04, vf04, I		nop
+	mul.xyz vf06, vf04, vf26	nop
+	addy.x vf06x, vf06x, vf06y	nop
+	addz.x vf06x, vf06x, vf06z	nop
+	max.x vf06x, vf06x, vf00x	nop
+	mul.xyzw vf03, vf03, vf25	nop
+	mulx.xyz vf07, vf27, vf06x	nop
+	add.xyz vf03, vf03, vf07	loi	128.0
+	minii.xyzw vf03, vf03, I	nop
+	max.xyzw vf03, vf03, vf00	nop
+	ftoi0.xyzw vf03, vf03		waitq
+	mulq.xyz vf05, vf05, Q		nop
+	mulw.xy vf02, vf02, vf24w	nop
+	mulq.xy vf02, vf02, Q		nop
+	addq.z vf02z, vf00z, Q		nop
+	add.xy vf05, vf05, vf24		loi	4095.0
+	minii.xy vf05, vf05, I		nop
+	max.xy vf05, vf05, vf00		nop
+	ftoi4.xy vf08, vf05		nop
+	ftoi0.z vf08, vf05		move.w	vf08, vf01
+	nop				sq.xyzw	vf02, 0(vi03)
+	nop				sq.xyzw	vf03, 1(vi03)
+	nop				sq.xyzw	vf08, 2(vi03)
+	nop				iaddiu	vi01, vi01, 4
+	nop				iaddiu	vi03, vi03, 3
+	nop				iaddi	vi02, vi02, -1
+	nop				nop
+	nop				ibne	vi02, vi00, vu1_vert_loop
+	nop				nop
+
+vu1_kick:
+	nop				xgkick	vi11
+	nop				iaddiu	vi12, vi00, 0x510
+	nop				isub	vi11, vi12, vi11
+	nop[E]				nop
+	nop				nop
+	nop				b	vu1_batch_start
+	nop				nop
+
+vu1_static_code_end:
+
