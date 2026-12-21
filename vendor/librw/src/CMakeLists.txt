@@ -97,18 +97,6 @@ add_library(librw
 )
 add_library(librw::librw ALIAS librw)
 
-if(LIBRW_PLATFORM_PS2)
-    set(PS2_VU1_OBJ "${CMAKE_CURRENT_BINARY_DIR}/ps2vu1.o")
-    add_custom_command(
-        OUTPUT "${PS2_VU1_OBJ}"
-        COMMAND /usr/local/ps2dev/dvp/bin/dvp-as "${CMAKE_CURRENT_SOURCE_DIR}/ps2/ps2vu1.dsm" -o "${PS2_VU1_OBJ}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ps2/ps2vu1.dsm"
-        COMMENT "Assembling PS2 VU1 microcode ps2vu1.dsm"
-    )
-    target_sources(librw PRIVATE "${PS2_VU1_OBJ}")
-    set_source_files_properties("${PS2_VU1_OBJ}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-endif()
-
 target_include_directories(librw
     INTERFACE
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>

@@ -1042,55 +1042,7 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		return;
 	Geometry *geo = atomic->geometry;
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
-	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil) {
-		InstanceDataHeader *header = (InstanceDataHeader*)geo->instData;
-		Matrix *ltm = atomic->getFrame() ? atomic->getFrame()->getLTM() : nil;
-		RGBAf ambCol = { 0.35f, 0.35f, 0.38f, 1.0f };
-		V3d lightDir = { 0.0f, 0.0f, 1.0f };
-		RGBAf lightCol = { 0.0f, 0.0f, 0.0f, 0.0f };
-		Light *dirLights[8] = { nil };
-		WorldLights wlights;
-		wlights.numDirectionals = 8;
-		wlights.directionals = dirLights;
-		wlights.numLocals = 0;
-		wlights.locals = nil;
-		if (engine->currentWorld) {
-			engine->currentWorld->enumerateLights(atomic, &wlights);
-			if (wlights.ambient.red > 0.28f) ambCol.red = wlights.ambient.red;
-			if (wlights.ambient.green > 0.28f) ambCol.green = wlights.ambient.green;
-			if (wlights.ambient.blue > 0.32f) ambCol.blue = wlights.ambient.blue;
-			for (int32 l = 0; l < wlights.numDirectionals; l++) {
-				Light *dl = dirLights[l];
-				if (dl && dl->getFrame()) {
-					lightDir.x = -dl->getFrame()->getLTM()->at.x;
-					lightDir.y = -dl->getFrame()->getLTM()->at.y;
-					lightDir.z = -dl->getFrame()->getLTM()->at.z;
-					lightCol = dl->color;
-					break;
-				}
-			}
-		}
-		bool isStrip = (geo->meshHeader && geo->meshHeader->flags == MeshHeader::TRISTRIP);
-		bool allSent = true;
-		for (uint32 i = 0; i < header->numMeshes; i++) {
-			InstanceData *inst = &header->instanceMeshes[i];
-			Material *mat = inst->material;
-			RGBA matCol = mat ? mat->color : makeRGBA(255, 255, 255, 255);
-			if (mat && mat->texture && mat->texture->raster) {
-				SetRenderState(TEXTUREADDRESSU, mat->texture->getAddressU());
-				SetRenderState(TEXTUREADDRESSV, mat->texture->getAddressV());
-				SetRenderStatePtr(TEXTURERASTER, mat->texture->raster);
-			} else {
-				SetRenderStatePtr(TEXTURERASTER, nil);
-			}
-			if (!renderNativeMeshVU1(inst, ltm, ambCol, lightDir, lightCol, matCol, isStrip)) {
-				allSent = false;
-				break;
-			}
-		}
-		if (allSent)
-			return;
-	}
+	
 	if (geo->flags & Geometry::NATIVE) {
 		objUninstance(rwpipe, atomic);
 	}

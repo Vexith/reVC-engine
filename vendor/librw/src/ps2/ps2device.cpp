@@ -41,10 +41,12 @@ static const uint32 TEX_VRAM_BASE_BLOCK = 420 * 32;
 
 static int32 lastBufIdx = -1;
 static bool lastZEnable = false;
+static void flush3DBatch(void);
 
 static void
 bindDrawBuffer(int32 idx, bool zEnable)
 {
+	flush3DBatch();
 	if (lastBufIdx == idx && lastZEnable == zEnable)
 		return;
 	lastBufIdx = idx;
@@ -268,6 +270,7 @@ uploadTextureToVram(Raster *raster)
 	uint32 cbp = natras->paletteSize ? (tbp + natras->paletteBase) : 0;
 
 	if(uploadedRaster != raster){
+		flush3DBatch();
 		uploadedRaster = raster;
 		if(natras->flags & Ps2Raster::NEWSTYLE){
 			Ps2Raster::PixelPtr *pp = (Ps2Raster::PixelPtr*)natras->data;
@@ -315,12 +318,14 @@ ps2BeginUpdate(Camera *cam)
 static void
 ps2EndUpdate(Camera *cam)
 {
+	flush3DBatch();
 	dma_wait_fast();
 }
 
 static void
 ps2ClearCamera(Camera *cam, RGBA *col, uint32 mode)
 {
+	flush3DBatch();
 	ensureGsSetup();
 	if (mode & Camera::CLEARZ) {
 		lastBufIdx = -1;
@@ -377,6 +382,7 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 {
 	if(count <= 0)
 		return;
+	flush3DBatch();
 	ensureGsSetup();
 	bindDrawBuffer(drawBufIdx, false);
 
@@ -414,11 +420,14 @@ draw2DVerts(prim_t *prim, Im2DVertex *v, int32 count)
 	q++;
 	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
 	q->dw[0] = testReg; q->dw[1] = 0x47; q++;
-	if (textured) {
+	if(textured){
+		uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
+		uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
 		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
 		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
-		q->dw[0] = 0; q->dw[1] = 0x3F; q++;
+		q->dw[0] = (wms << 0) | (wmt << 2); q->dw[1] = 0x08; q++;
 	}
+
 	
 	// PRIM: type (bits 0..2), IIP=1 (bit 3), TME=textured (bit 4), ABE=1 (bit 6)
 	uint64 gsPrim = (uint64)(prim->type & 0x7) | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
@@ -564,6 +573,32 @@ ps2Im2DRenderIndexedPrimitive(PrimitiveType primType, void *vertices, int32 numV
 	ps2Im2DRenderPrimitive(primType, expanded, count);
 }
 
+static qword_t *batchQ = nil;
+static qword_t *batchTagPtr = nil;
+static int32 batchTriCount = 0;
+static uint64 batchPrim = 0;
+static uint64 batchTex0 = ~0ULL;
+static uint64 batchAlpha = ~0ULL;
+static uint64 batchTest = ~0ULL;
+
+static void
+flush3DBatch(void)
+{
+	if(!batchQ || batchTriCount <= 0){
+		batchQ = nil;
+		batchTriCount = 0;
+		return;
+	}
+	PACK_GIFTAG(batchTagPtr, GIF_SET_TAG(batchTriCount * 3, 0, 1, batchPrim, GIF_FLG_PACKED, 3), 0x512);
+	batchQ = draw_finish(batchQ);
+	SyncDCache(dmaPacket, batchQ);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, batchQ - dmaPacket, 0, 0);
+	dma_wait_fast();
+	batchQ = nil;
+	batchTagPtr = nil;
+	batchTriCount = 0;
+}
+
 void
 render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int32 numIndices, Matrix *world, bool isTriStrip)
 {
@@ -601,12 +636,42 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		memset(vuTag, 0, sizeof(vuTag));
 		curTag = 1;
 	}
+	float vuMat[4][4] __attribute__((aligned(16))) = {
+		{ mat.right.x, mat.right.y, mat.right.z, 0.0f },
+		{ mat.up.x,    mat.up.y,    mat.up.z,    0.0f },
+		{ mat.at.x,    mat.at.y,    mat.at.z,    0.0f },
+		{ mat.pos.x,   mat.pos.y,   mat.pos.z,   1.0f }
+	};
+	asm volatile(
+		"lqc2 $vf16, 0x00(%0)\n\t"
+		"lqc2 $vf17, 0x10(%0)\n\t"
+		"lqc2 $vf18, 0x20(%0)\n\t"
+		"lqc2 $vf19, 0x30(%0)\n\t"
+		: : "r"(vuMat) : "memory"
+	);
+
 	int32 maxV = numVerts > 8192 ? 8192 : numVerts;
 	for (int32 j = 0; j < numIndices; j++) {
 		uint16 vi = indices[j];
 		if (vi < maxV && vuTag[vi] != curTag) {
 			vuTag[vi] = curTag;
-			V3d::transformPoints(&vuOut[vi], &verts[vi].position, 1, &mat);
+			float inVec[4] __attribute__((aligned(16))) = {
+				verts[vi].position.x, verts[vi].position.y, verts[vi].position.z, 1.0f
+			};
+			float outVec[4] __attribute__((aligned(16)));
+			asm volatile(
+				"lqc2         $vf1, %1\n\t"
+				"vmulax.xyzw  $ACC, $vf16, $vf1x\n\t"
+				"vmadday.xyzw $ACC, $vf17, $vf1y\n\t"
+				"vmaddaz.xyzw $ACC, $vf18, $vf1z\n\t"
+				"vmaddw.xyzw  $vf2, $vf19, $vf0w\n\t"
+				"sqc2         $vf2, %0\n\t"
+				: "=m"(outVec) : "m"(inVec)
+			);
+
+			vuOut[vi].x = outVec[0];
+			vuOut[vi].y = outVec[1];
+			vuOut[vi].z = outVec[2];
 		}
 	}
 
@@ -644,26 +709,33 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
 	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
 
-	qword_t *q = dmaPacket;
-	int32 nRegs = textured ? 5 : 2;
-	PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
-	q++;
-	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
-	q->dw[0] = testReg;  q->dw[1] = 0x47; q++;
-	if(textured){
-		uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
-		uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
-		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
-		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
-		q->dw[0] = (wms << 0) | (wmt << 2); q->dw[1] = 0x08; q++;
+	bool stateChanged = (!batchQ) || (tex0 != batchTex0) || (alphaReg != batchAlpha) || (testReg != batchTest) || ((batchQ - dmaPacket) > 14500);
+	if(stateChanged){
+		flush3DBatch();
+		batchTex0 = tex0;
+		batchAlpha = alphaReg;
+		batchTest = testReg;
+		qword_t *q = dmaPacket;
+		int32 nRegs = textured ? 5 : 2;
+		PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		q++;
+		q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
+		q->dw[0] = testReg;  q->dw[1] = 0x47; q++;
+		if(textured){
+			uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
+			uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
+			q->dw[0] = tex0; q->dw[1] = 0x06; q++;
+			q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
+			q->dw[0] = (wms << 0) | (wmt << 2); q->dw[1] = 0x08; q++;
+		}
+		batchTagPtr = q++;
+		batchQ = q;
+		batchTriCount = 0;
+		batchPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
 	}
+	qword_t *q = batchQ;
+	uint64 gsPrim = batchPrim;
 
-
-	uint64 gsPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
-
-	int32 triCount = 0;
-	
-	qword_t *tagPtr = q++;
 
 	for(int32 i = 0; i < limit; i += step){
 		uint16 i0 = indices[i];
@@ -755,27 +827,26 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		if(sn < 3)
 			continue;
 
+		
 		for(int32 t = 1; t < sn - 1; t++){
 			const ScrVert *tri[3] = { &sbA[0], &sbA[t], &sbA[t + 1] };
 			float area = (tri[1]->sx - tri[0]->sx) * (tri[2]->sy - tri[0]->sy) - (tri[1]->sy - tri[0]->sy) * (tri[2]->sx - tri[0]->sx);
 			if(area == 0.0f)
 				continue;
+			
+
 
 			bool additive = (renderState[DESTBLEND] == BLENDONE);
 			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
 
-			if((q - dmaPacket) > 15000 || (triCount > 0 && triPrim != gsPrim)){
-				if(triCount > 0){
-					PACK_GIFTAG(tagPtr, GIF_SET_TAG(triCount * 3, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
-					q = draw_finish(q);
-					SyncDCache(dmaPacket, q);
-					dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
-					dma_wait_fast();
-				}
+			if((q - dmaPacket) > 15000 || (batchTriCount > 0 && triPrim != gsPrim)){
+				batchQ = q;
+				batchPrim = gsPrim;
+				flush3DBatch();
 				q = dmaPacket;
-				triCount = 0;
-				tagPtr = q++;
+				batchTagPtr = q++;
+				batchTriCount = 0;
 			}
 			gsPrim = triPrim;
 
@@ -811,17 +882,12 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				q->dw[1] = (uint64)gz;
 				q++;
 			}
-			triCount++;
+			batchTriCount++;
 		}
 	}
 
-	if(triCount > 0){
-		PACK_GIFTAG(tagPtr, GIF_SET_TAG(triCount * 3, 0, 1, gsPrim, GIF_FLG_PACKED, 3), 0x512);
-		q = draw_finish(q);
-		SyncDCache(dmaPacket, q);
-		dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
-		dma_wait_fast();
-	}
+	batchQ = q;
+	batchPrim = gsPrim;
 }
 
 static Im3DVertex *im3dVerts = nil;
@@ -927,6 +993,7 @@ renderNativeMeshVU1(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDi
 	mvp[2][0] = mat.at.x * invVwX;    mvp[2][1] = -mat.at.y * invVwY;    mvp[2][2] = 0.0f;   mvp[2][3] = mat.at.z;
 	mvp[3][0] = mat.pos.x * invVwX;   mvp[3][1] = -mat.pos.y * invVwY;   mvp[3][2] = zScale; mvp[3][3] = mat.pos.z;
 
+
 	bool additive = (dstB == BLENDONE);
 	bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive || (matCol.alpha < 250);
 	uint64 primType = isTriStrip ? (uint64)PRIM_TRIANGLE_STRIP : (uint64)PRIM_TRIANGLE;
@@ -953,17 +1020,17 @@ renderNativeMeshVU1(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDi
 
 
 	
-		// DMAcnt com setup de constantes (11 qwords de payload = 44 palavras exatas, alinhado em 16 bytes)
-	*vp++ = 0x10000000 | 11;
+		// DMAcnt com setup de constantes (12 qwords de payload = 48 palavras exatas, alinhado em 16 bytes)
+	*vp++ = 0x10000000 | 12;
 	*vp++ = 0x00000000;
 	*vp++ = 0x13000000;         // VIF_FLUSHA: aguarda VU1 + XGKICK anteriores terminarem
 	*vp++ = 0x03000000 | 0x000; // VIF_BASE = 0x000
 
-	*vp++ = 0x02000000 | 0x110; // VIF_OFFSET = 0x110 (double buffer)
+	*vp++ = 0x02000000 | 0x130; // VIF_OFFSET = 0x130 (double buffer)
 	*vp++ = 0x30000000;         // VIF_STROW = 0 (garante W=0 para malhas V3_32 sem ADC)
 	*vp++ = 0; *vp++ = 0; *vp++ = 0; *vp++ = 0;
 	*vp++ = 0x01000404;         // VIF_STCYCL CL=4, WL=4
-	*vp++ = 0x6C008000 | (9 << 16) | 0x3D0; // VIF_UNPACK V4_32, 9 qwords -> 0x3D0
+	*vp++ = 0x6C008000 | (10 << 16) | 0x3D0; // VIF_UNPACK V4_32, 10 qwords -> 0x3D0
 
 	memcpy(vp, mvp, 64); vp += 16;
 
@@ -987,6 +1054,14 @@ renderNativeMeshVU1(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDi
 	memcpy(vp, c3, 16); vp += 4;
 	*(uint64*)vp = gifLo; vp += 2;
 	*(uint64*)vp = gifHi; vp += 2;
+	float c4[4] = {
+		ambCol.red * (matCol.red / 255.0f) * 128.0f,
+		ambCol.green * (matCol.green / 255.0f) * 128.0f,
+		ambCol.blue * (matCol.blue / 255.0f) * 128.0f,
+		0.0f
+	};
+	memcpy(vp, c4, 16); vp += 4;
+
 
 
 	
@@ -1010,9 +1085,11 @@ renderNativeMeshVU1(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDi
 	
 	SyncDCache(vif1Packet, vp);
 	SyncDCache(inst->data, inst->data + inst->dataSize);
+	*(volatile uint32*)0x10003C10 = 1; // VIF1_FBRST: reseta DBF=0 antes da cadeia DMA
 	dma_channel_send_chain(DMA_CHANNEL_VIF1, vif1Packet, 0, DMA_FLAG_TRANSFERTAG, 0);
 	dma_channel_wait(DMA_CHANNEL_VIF1, 0);
 	return true;
+
 }
 void
 ps2Im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
