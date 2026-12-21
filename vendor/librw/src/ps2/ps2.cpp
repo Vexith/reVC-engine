@@ -1040,7 +1040,40 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 {
 	if (!atomic || !atomic->geometry)
 		return;
+	Camera *cam = (Camera*)engine->currentCamera;
+	if (cam && cam->getFrame()) {
+		Sphere *bs = atomic->getWorldBoundingSphere();
+		if (bs) {
+			Matrix view;
+			Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
+			V3d c;
+			V3d::transformPoints(&c, &bs->center, 1, &view);
+			float r = bs->radius;
+			if (c.z + r < cam->nearPlane || c.z - r > cam->farPlane)
+				return;
+			float maxZ = c.z > 0.1f ? c.z : 0.1f;
+			float limX = maxZ * cam->viewWindow.x + r * 1.15f;
+			float limY = maxZ * cam->viewWindow.y + r * 1.15f;
+			if (c.x < -limX || c.x > limX || c.y < -limY || c.y > limY)
+				return;
+			if (c.z > 35.0f && (r * 320.0f) < (c.z * cam->viewWindow.x * 1.5f))
+				return;
+			if (c.z - r > 3.0f) {
+				float invNear = 1.0f / (c.z - r);
+				float invVwX = 320.0f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
+				float invVwY = 224.0f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
+				float cx = 320.0f + (c.x / c.z) * invVwX;
+				float cy = 224.0f - (c.y / c.z) * invVwY;
+				float rx = r * invNear * invVwX;
+				float ry = r * invNear * invVwY;
+				if (isSphereOccluded(cx - rx, cy - ry, cx + rx, cy + ry, invNear))
+					return;
+			}
+		}
+	}
+
 	Geometry *geo = atomic->geometry;
+
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
 	
 	if (geo->flags & Geometry::NATIVE) {

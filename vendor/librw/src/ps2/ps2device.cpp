@@ -36,8 +36,35 @@ static bool gsSetupDone = false;
 static int32 drawBufIdx = 0;
 static framebuffer_t fb[2];
 static zbuffer_t zb;
-static Raster *uploadedRaster = nil;
 static const uint32 TEX_VRAM_BASE_BLOCK = 420 * 32;
+static const int32 TEX_CACHE_SLOTS = 16;
+static const uint32 TEX_SLOT_BLOCKS = 180;
+static Raster *texCacheRaster[TEX_CACHE_SLOTS];
+static uint32 texCacheClock = 0;
+static float occGrid[28][40];
+
+bool
+isSphereOccluded(float minX, float minY, float maxX, float maxY, float maxInvZ)
+{
+	int32 tx0 = (int32)(minX * (1.0f / 16.0f));
+	int32 tx1 = (int32)(maxX * (1.0f / 16.0f));
+	int32 ty0 = (int32)(minY * (1.0f / 16.0f));
+	int32 ty1 = (int32)(maxY * (1.0f / 16.0f));
+	if (tx0 < 0) tx0 = 0;
+	if (ty0 < 0) ty0 = 0;
+	if (tx1 > 39) tx1 = 39;
+	if (ty1 > 27) ty1 = 27;
+	if(tx0 > tx1 || ty0 > ty1)
+		return false;
+	for(int32 ty = ty0; ty <= ty1; ty++) {
+		for(int32 tx = tx0; tx <= tx1; tx++){
+			if(occGrid[ty][tx] <= maxInvZ)
+				return false;
+		}
+	}
+	return true;
+}
+
 
 static int32 lastBufIdx = -1;
 static bool lastZEnable = false;
@@ -266,12 +293,37 @@ uploadTextureToVram(Raster *raster)
 	if(!natras || !natras->data)
 		return 0;
 
-	uint32 tbp = TEX_VRAM_BASE_BLOCK;
+	uint32 totalBytes = natras->pixelSize + natras->paletteSize;
+	uint32 neededBlocks = (totalBytes + 255) / 256;
+	if(natras->paletteBase + 16 > neededBlocks)
+		neededBlocks = natras->paletteBase + 16;
+
+	int32 slot = -1;
+	bool hit = false;
+	if(neededBlocks <= TEX_SLOT_BLOCKS){
+		for(int32 i = 0; i < TEX_CACHE_SLOTS; i++){
+			if(texCacheRaster[i] == raster){
+				slot = i;
+				hit = true;
+				break;
+			}
+		}
+		if(!hit){
+			slot = (int32)(texCacheClock % TEX_CACHE_SLOTS);
+			texCacheClock++;
+			texCacheRaster[slot] = raster;
+		}
+	}else{
+		slot = 0;
+		for(int32 i = 0; i < TEX_CACHE_SLOTS; i++)
+			texCacheRaster[i] = nil;
+	}
+
+	uint32 tbp = TEX_VRAM_BASE_BLOCK + (uint32)slot * TEX_SLOT_BLOCKS;
 	uint32 cbp = natras->paletteSize ? (tbp + natras->paletteBase) : 0;
 
-	if(uploadedRaster != raster){
+	if(!hit){
 		flush3DBatch();
-		uploadedRaster = raster;
 		if(natras->flags & Ps2Raster::NEWSTYLE){
 			Ps2Raster::PixelPtr *pp = (Ps2Raster::PixelPtr*)natras->data;
 			uint32 *xfer = (uint32*)(natras->data + 0x10);
@@ -328,6 +380,7 @@ ps2ClearCamera(Camera *cam, RGBA *col, uint32 mode)
 	flush3DBatch();
 	ensureGsSetup();
 	if (mode & Camera::CLEARZ) {
+		memset(occGrid, 0, sizeof(occGrid));
 		lastBufIdx = -1;
 		zb.enable = DRAW_ENABLE;
 		zb.mask = 0;
@@ -775,13 +828,20 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				struct ScrVert {
 			float sx, sy, invZ, uOverZ, vOverZ, r, g, b, a;
 		};
+		// no rendering outside the screen		
 		ScrVert sbA[12], sbB[12];
 		int32 sn = nClip;
-		bool need2DClip = false;
+		float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
 		for(int32 k = 0; k < nClip; k++){
 			float iz = 1.0f / poly[k].p.z;
-			sbA[k].sx = 320.0f + poly[k].p.x * iz * invVwX;
-			sbA[k].sy = 224.0f - poly[k].p.y * iz * invVwY;
+			float sx = 320.0f + poly[k].p.x * iz * invVwX;
+			float sy = 224.0f - poly[k].p.y * iz * invVwY;
+			if(sx < minX) minX = sx;
+			if(sx > maxX) maxX = sx;
+			if(sy < minY) minY = sy;
+			if(sy > maxY) maxY = sy;
+			sbA[k].sx = sx;
+			sbA[k].sy = sy;
 			sbA[k].invZ = iz;
 			sbA[k].uOverZ = poly[k].u * iz;
 			sbA[k].vOverZ = poly[k].v * iz;
@@ -789,12 +849,14 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			sbA[k].g = poly[k].g;
 			sbA[k].b = poly[k].b;
 			sbA[k].a = poly[k].a;
-			if(sbA[k].sx < -1600.0f || sbA[k].sx > 2240.0f || sbA[k].sy < -1700.0f || sbA[k].sy > 2140.0f)
-				need2DClip = true;
 		}
-		if(need2DClip){
-			const float limits[4] = { -1600.0f, 2240.0f, -1700.0f, 2140.0f };
-			for(int edge = 0; edge < 4 && sn >= 3; edge++){
+		if(maxX < 0.0f || minX > 640.0f || maxY < 0.0f || minY > 448.0f)
+			continue;
+
+		bool need2DClip = (minX < -256.0f || maxX > 896.0f || minY < -192.0f || maxY > 640.0f);
+	if(need2DClip){
+		const float limits[4] = { -256.0f, 896.0f, -192.0f, 640.0f };
+		for(int edge = 0; edge < 4 && sn >= 3; edge++){
 				int32 outN = 0;
 				for(int32 k = 0; k < sn; k++){
 					const ScrVert &cur = sbA[k];
@@ -836,9 +898,61 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			
 
 
-			bool additive = (renderState[DESTBLEND] == BLENDONE);
+						bool additive = (renderState[DESTBLEND] == BLENDONE);
 			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
+			if(zWrite && !alphaBlend && ate == 0){
+				float tMinX = tri[0]->sx, tMaxX = tri[0]->sx;
+				float tMinY = tri[0]->sy, tMaxY = tri[0]->sy;
+				float minInvZ = tri[0]->invZ;
+				for(int32 k = 1; k < 3; k++){
+					if(tri[k]->sx < tMinX) tMinX = tri[k]->sx;
+					if(tri[k]->sx > tMaxX) tMaxX = tri[k]->sx;
+					if(tri[k]->sy < tMinY) tMinY = tri[k]->sy;
+					if(tri[k]->sy > tMaxY) tMaxY = tri[k]->sy;
+					if(tri[k]->invZ < minInvZ) minInvZ = tri[k]->invZ;
+				}
+				int32 gx0 = (int32)(tMinX * (1.0f / 16.0f)) + 1;
+				int32 gx1 = (int32)(tMaxX * (1.0f / 16.0f)) - 1;
+				int32 gy0 = (int32)(tMinY * (1.0f / 16.0f)) + 1;
+				int32 gy1 = (int32)(tMaxY * (1.0f / 16.0f)) - 1;
+				if(gx0 < 0) gx0 = 0;
+				if(gy0 < 0) gy0 = 0;
+				if(gx1 > 39) gx1 = 39;
+				if(gy1 > 27) gy1 = 27;
+				if(gx0 <= gx1 && gy0 <= gy1){
+					float x0 = tri[0]->sx, y0 = tri[0]->sy;
+					float x1 = tri[1]->sx, y1 = tri[1]->sy;
+					float x2 = tri[2]->sx, y2 = tri[2]->sy;
+					float dx01 = x1 - x0, dy01 = y1 - y0;
+					float dx12 = x2 - x1, dy12 = y2 - y1;
+					float dx20 = x0 - x2, dy20 = y0 - y2;
+					bool pos = (area > 0.0f);
+					for(int32 ty = gy0; ty <= gy1; ty++){
+						float py0 = ty * 16.0f, py1 = py0 + 16.0f;
+						for(int32 tx = gx0; tx <= gx1; tx++){
+							if(occGrid[ty][tx] >= minInvZ)
+								continue;
+							float px0 = tx * 16.0f, px1 = px0 + 16.0f;
+							float cx[4] = { px0, px1, px0, px1 };
+							float cy[4] = { py0, py0, py1, py1 };
+							bool inside = true;
+							for(int32 c = 0; c < 4; c++){
+								float e0 = dx01 * (cy[c] - y0) - dy01 * (cx[c] - x0);
+								float e1 = dx12 * (cy[c] - y1) - dy12 * (cx[c] - x1);
+								float e2 = dx20 * (cy[c] - y2) - dy20 * (cx[c] - x2);
+								if(pos ? (e0 < 0.0f || e1 < 0.0f || e2 < 0.0f) : (e0 > 0.0f || e1 > 0.0f || e2 > 0.0f)){
+									inside = false;
+									break;
+								}
+							}
+							if(inside)
+								occGrid[ty][tx] = minInvZ;
+						}
+					}
+				}
+			}
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
+
 
 			if((q - dmaPacket) > 15000 || (batchTriCount > 0 && triPrim != gsPrim)){
 				batchQ = q;
@@ -895,202 +1009,6 @@ static int32 im3dNumVerts = 0;
 static Matrix im3dWorld;
 static bool im3dHasWorld = false;
 
-static uint32 vif1Packet[256] __attribute__((aligned(64)));
-static bool vu1CodeLoaded = false;
-
-extern "C" {
-	extern uint32 vu1_static_code;
-	extern uint32 vu1_static_code_end;
-}
-
-bool
-renderNativeMeshVU1(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDir, RGBAf lightCol, RGBA matCol, bool isTriStrip)
-{
-	if(!inst || !inst->data || inst->dataSize == 0)
-		return false;
-
-	
-	uint32 *firstTag = (uint32*)inst->data;
-
-
-	if((firstTag[0] & 0x70000000) != 0x60000000)
-		return false;
-
-	Camera *cam = (Camera*)engine->currentCamera;
-	if(!cam || !cam->getFrame())
-		return false;
-
-	ensureGsSetup();
-	bindDrawBuffer(drawBufIdx, true);
-
-	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
-	uint64 tex0 = uploadTextureToVram(texRas);
-	bool textured = (tex0 != 0);
-
-	uint32 srcB = renderState[SRCBLEND];
-	uint32 dstB = renderState[DESTBLEND];
-	uint64 alphaReg;
-	if(srcB == BLENDSRCALPHA && dstB == BLENDONE){
-		alphaReg = (0ULL << 0) | (2ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
-	}else if(srcB == BLENDONE && dstB == BLENDONE){
-		alphaReg = (0ULL << 0) | (2ULL << 2) | (2ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
-	}else if(srcB == BLENDZERO && dstB == BLENDINVSRCCOLOR){
-		alphaReg = (2ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
-	}else{
-		alphaReg = (0ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
-	}
-
-	uint32 aFunc = renderState[ALPHATESTFUNC];
-	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
-	uint64 ate = 0, atst = 1;
-	if(aFunc == ALPHAGREATEREQUAL){
-		ate = 1;
-		atst = (aRef > 0) ? 5 : 6;
-	}else if(aFunc == ALPHALESS){
-		ate = 1;
-		atst = 2;
-	}
-	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
-	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
-
-	qword_t *q = dmaPacket;
-	int32 nRegs = textured ? 5 : 2;
-	PACK_GIFTAG(q, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
-	q++;
-	q->dw[0] = alphaReg; q->dw[1] = 0x42; q++;
-	q->dw[0] = testReg;  q->dw[1] = 0x47; q++;
-	if(textured){
-		q->dw[0] = tex0; q->dw[1] = 0x06; q++;
-		q->dw[0] = (1ULL << 5) | (1ULL << 6); q->dw[1] = 0x14; q++;
-		q->dw[0] = 0; q->dw[1] = 0x3F; q++;
-	}
-	q = draw_finish(q);
-	SyncDCache(dmaPacket, q);
-	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, q - dmaPacket, 0, 0);
-	dma_wait_fast();
-
-	Matrix view, mat;
-	Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
-	view.right.x = -view.right.x;
-	view.up.x = -view.up.x;
-	view.at.x = -view.at.x;
-	view.pos.x = -view.pos.x;
-	if(world)
-		Matrix::mult(&mat, world, &view);
-	else
-		mat = view;
-
-	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
-	float vwX = cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 0.8f;
-	float vwY = cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 0.6f;
-	float invVwX = 320.0f / vwX;
-	float invVwY = 224.0f / vwY;
-	float zScale = nearZ * 16777215.0f;
-
-	float mvp[4][4] __attribute__((aligned(16)));
-	mvp[0][0] = mat.right.x * invVwX; mvp[0][1] = -mat.right.y * invVwY; mvp[0][2] = 0.0f;   mvp[0][3] = mat.right.z;
-	mvp[1][0] = mat.up.x * invVwX;    mvp[1][1] = -mat.up.y * invVwY;    mvp[1][2] = 0.0f;   mvp[1][3] = mat.up.z;
-	mvp[2][0] = mat.at.x * invVwX;    mvp[2][1] = -mat.at.y * invVwY;    mvp[2][2] = 0.0f;   mvp[2][3] = mat.at.z;
-	mvp[3][0] = mat.pos.x * invVwX;   mvp[3][1] = -mat.pos.y * invVwY;   mvp[3][2] = zScale; mvp[3][3] = mat.pos.z;
-
-
-	bool additive = (dstB == BLENDONE);
-	bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive || (matCol.alpha < 250);
-	uint64 primType = isTriStrip ? (uint64)PRIM_TRIANGLE_STRIP : (uint64)PRIM_TRIANGLE;
-	uint64 gsPrim = primType | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
-	uint64 gifLo = GIF_SET_TAG(0, 1, 1, gsPrim, GIF_FLG_PACKED, 3);
-	uint64 gifHi = 0x512ULL;
-
-	float rScale = (matCol.red / 255.0f) * 0.75f;
-	float gScale = (matCol.green / 255.0f) * 0.75f;
-	float bScale = (matCol.blue / 255.0f) * 0.75f;
-	float aScale = (matCol.alpha / 255.0f) * 0.5f;
-
-	uint32 *vp = vif1Packet;
-	if(!vu1CodeLoaded){
-		vu1CodeLoaded = true;
-		uint32 codeBytes = (uint8*)&vu1_static_code_end - (uint8*)&vu1_static_code;
-		uint32 codeQwc = (codeBytes + 15) >> 4;
-		uint32 numInstr = codeQwc * 2;
-		*vp++ = 0x30000000 | codeQwc; // DMAref
-		*vp++ = (uint32)(uintptr)&vu1_static_code;
-		*vp++ = 0x11000000; // VIF_FLUSH
-		*vp++ = 0x4A000000 | ((numInstr & 0xFF) << 16) | 0; // VIF_MPG addr=0
-	}
-
-
-	
-		// DMAcnt com setup de constantes (12 qwords de payload = 48 palavras exatas, alinhado em 16 bytes)
-	*vp++ = 0x10000000 | 12;
-	*vp++ = 0x00000000;
-	*vp++ = 0x13000000;         // VIF_FLUSHA: aguarda VU1 + XGKICK anteriores terminarem
-	*vp++ = 0x03000000 | 0x000; // VIF_BASE = 0x000
-
-	*vp++ = 0x02000000 | 0x130; // VIF_OFFSET = 0x130 (double buffer)
-	*vp++ = 0x30000000;         // VIF_STROW = 0 (garante W=0 para malhas V3_32 sem ADC)
-	*vp++ = 0; *vp++ = 0; *vp++ = 0; *vp++ = 0;
-	*vp++ = 0x01000404;         // VIF_STCYCL CL=4, WL=4
-	*vp++ = 0x6C008000 | (10 << 16) | 0x3D0; // VIF_UNPACK V4_32, 10 qwords -> 0x3D0
-
-	memcpy(vp, mvp, 64); vp += 16;
-
-	float uvScale = 1.0f;
-	uint32 *scan = firstTag + 4;
-	uint32 *scanEnd = (uint32*)((uint8*)inst->data + (inst->dataSize > 128 ? 128 : inst->dataSize));
-	while(scan < scanEnd){
-		if((*scan & 0x6F00000F) == 0x65000001){
-			uvScale = 1.0f / 4096.0f;
-			break;
-		}
-		scan++;
-	}
-	float c0[4] = { 2048.0f, 2048.0f, nearZ, uvScale };
-	float c1[4] = { rScale, gScale, bScale, aScale };
-	float c2[4] = { lightDir.x, lightDir.y, lightDir.z, 0.0f };
-	float c3[4] = { lightCol.red * 128.0f, lightCol.green * 128.0f, lightCol.blue * 128.0f, 0.0f };
-	memcpy(vp, c0, 16); vp += 4;
-	memcpy(vp, c1, 16); vp += 4;
-	memcpy(vp, c2, 16); vp += 4;
-	memcpy(vp, c3, 16); vp += 4;
-	*(uint64*)vp = gifLo; vp += 2;
-	*(uint64*)vp = gifHi; vp += 2;
-	float c4[4] = {
-		ambCol.red * (matCol.red / 255.0f) * 128.0f,
-		ambCol.green * (matCol.green / 255.0f) * 128.0f,
-		ambCol.blue * (matCol.blue / 255.0f) * 128.0f,
-		0.0f
-	};
-	memcpy(vp, c4, 16); vp += 4;
-
-
-
-	
-	// DMAcall -> cadeia nativa do .dff (termina com DMAret)
-	*vp++ = 0x50000000;
-	*vp++ = (uint32)(uintptr)inst->data;
-	*vp++ = 0x00000000;
-	*vp++ = 0x00000000;
-
-	// DMAend + destrava PATH3 (VIF_MSKPATH3 mask=0) para o DMA_CHANNEL_GIF voltar a funcionar
-	*vp++ = 0x10000000;
-	*vp++ = 0x00000000;
-	*vp++ = 0x11000000; // VIF_FLUSH
-	*vp++ = 0x06000000; // VIF_MSKPATH3 (MASK=0 -> libera PATH3)
-
-	// DMAend
-	*vp++ = 0x70000000;
-	*vp++ = 0x00000000;
-	*vp++ = 0x00000000;
-	*vp++ = 0x00000000;
-	
-	SyncDCache(vif1Packet, vp);
-	SyncDCache(inst->data, inst->data + inst->dataSize);
-	*(volatile uint32*)0x10003C10 = 1; // VIF1_FBRST: reseta DBF=0 antes da cadeia DMA
-	dma_channel_send_chain(DMA_CHANNEL_VIF1, vif1Packet, 0, DMA_FLAG_TRANSFERTAG, 0);
-	dma_channel_wait(DMA_CHANNEL_VIF1, 0);
-	return true;
-
-}
 void
 ps2Im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
 {
