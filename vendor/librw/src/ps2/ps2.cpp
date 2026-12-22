@@ -1073,12 +1073,47 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	}
 
 	Geometry *geo = atomic->geometry;
-
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
-	
+	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil) {
+		InstanceDataHeader *header = (InstanceDataHeader*)geo->instData;
+		if (header && header->instanceMeshes) {
+			Frame *f = atomic->getFrame();
+			Matrix *ltm = f ? f->getLTM() : nil;
+			V3d ldir = { 0.577f, 0.577f, 0.577f };
+			RGBAf lcol = { 0.8f, 0.8f, 0.8f, 1.0f };
+			RGBAf acol = { 0.35f, 0.35f, 0.35f, 1.0f };
+			WorldLights wlights;
+			if (engine->currentWorld) {
+				((World*)engine->currentWorld)->enumerateLights(atomic, &wlights);
+				acol = wlights.ambient;
+				if (wlights.numDirectionals > 0 && wlights.directionals[0]) {
+					lcol = wlights.directionals[0]->color;
+					ldir = wlights.directionals[0]->getFrame()->getLTM()->at;
+				}
+			}
+			bool isStrip = geo->meshHeader ? ((geo->meshHeader->flags & MeshHeader::TRISTRIP) != 0) : true;
+			bool allOk = true;
+			for (uint32 i = 0; i < header->numMeshes; i++) {
+				InstanceData *inst = &header->instanceMeshes[i];
+				Material *mat = inst->material;
+				RGBA matCol = mat ? mat->color : makeRGBA(255, 255, 255, 255);
+				if (mat && mat->texture)
+					SetRenderStatePtr(TEXTURERASTER, mat->texture->raster);
+				else
+					SetRenderStatePtr(TEXTURERASTER, nil);
+				if (!renderNativeMeshGenericPRS(inst, ltm, acol, ldir, lcol, matCol, isStrip)) {
+					allOk = false;
+					break;
+				}
+			}
+			if (allOk)
+				return;
+		}
+	}
 	if (geo->flags & Geometry::NATIVE) {
 		objUninstance(rwpipe, atomic);
 	}
+
 	if (!geo->triangles || geo->numTriangles <= 0 || geo->numVertices <= 0)
 		return;
 	

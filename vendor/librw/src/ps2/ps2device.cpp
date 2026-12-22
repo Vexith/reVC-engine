@@ -43,6 +43,16 @@ static Raster *texCacheRaster[TEX_CACHE_SLOTS];
 static uint32 texCacheClock = 0;
 static float occGrid[28][40];
 
+
+static qword_t *batchQ = nil;
+static qword_t *batchTagPtr = nil;
+static int32 batchTriCount = 0;
+static uint64 batchPrim = 0;
+static uint64 batchTex0 = ~0ULL;
+static uint64 batchAlpha = ~0ULL;
+static uint64 batchTest = ~0ULL;
+
+
 bool
 isSphereOccluded(float minX, float minY, float maxX, float maxY, float maxInvZ)
 {
@@ -68,7 +78,27 @@ isSphereOccluded(float minX, float minY, float maxX, float maxY, float maxInvZ)
 
 static int32 lastBufIdx = -1;
 static bool lastZEnable = false;
-static void flush3DBatch(void);
+
+static void
+flush3DBatch(void)
+{
+	if (!batchQ || batchTriCount <= 0) {
+		batchQ = nil;
+		batchTriCount = 0;
+		return;
+	}
+	PACK_GIFTAG(batchTagPtr, GIF_SET_TAG(batchTriCount * 3, 0, 1, batchPrim, GIF_FLG_PACKED, 3), 0x512);
+	batchQ = draw_finish(batchQ);
+	SyncDCache(dmaPacket, batchQ);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, batchQ - dmaPacket, 0, 0);
+	dma_wait_fast();
+	batchQ = nil;
+	batchTagPtr = nil;
+	batchTriCount = 0;
+}
+
+
+
 
 static void
 bindDrawBuffer(int32 idx, bool zEnable)
@@ -626,31 +656,7 @@ ps2Im2DRenderIndexedPrimitive(PrimitiveType primType, void *vertices, int32 numV
 	ps2Im2DRenderPrimitive(primType, expanded, count);
 }
 
-static qword_t *batchQ = nil;
-static qword_t *batchTagPtr = nil;
-static int32 batchTriCount = 0;
-static uint64 batchPrim = 0;
-static uint64 batchTex0 = ~0ULL;
-static uint64 batchAlpha = ~0ULL;
-static uint64 batchTest = ~0ULL;
 
-static void
-flush3DBatch(void)
-{
-	if(!batchQ || batchTriCount <= 0){
-		batchQ = nil;
-		batchTriCount = 0;
-		return;
-	}
-	PACK_GIFTAG(batchTagPtr, GIF_SET_TAG(batchTriCount * 3, 0, 1, batchPrim, GIF_FLG_PACKED, 3), 0x512);
-	batchQ = draw_finish(batchQ);
-	SyncDCache(dmaPacket, batchQ);
-	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, batchQ - dmaPacket, 0, 0);
-	dma_wait_fast();
-	batchQ = nil;
-	batchTagPtr = nil;
-	batchTriCount = 0;
-}
 
 void
 render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int32 numIndices, Matrix *world, bool isTriStrip)
@@ -785,6 +791,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		batchQ = q;
 		batchTriCount = 0;
 		batchPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | (1ULL << 6);
+
 	}
 	qword_t *q = batchQ;
 	uint64 gsPrim = batchPrim;
@@ -802,7 +809,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 		if(i0 >= numVerts || i1 >= numVerts || i2 >= numVerts)
 			continue;
 
-		ClipVert inPoly[3], clipped[6];
+				ClipVert inPoly[3], clipped[6];
 		uint16 idx3[3] = { i0, i1, i2 };
 		int32 behindCount = 0, farCount = 0;
 		for(int k = 0; k < 3; k++){
@@ -817,6 +824,7 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			inPoly[k].b = iv->b;
 			inPoly[k].a = iv->a;
 		}
+
 		if(behindCount == 3 || farCount == 3)
 			continue;
 
@@ -953,7 +961,6 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			}
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
 
-
 			if((q - dmaPacket) > 15000 || (batchTriCount > 0 && triPrim != gsPrim)){
 				batchQ = q;
 				batchPrim = gsPrim;
@@ -996,6 +1003,8 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 				q->dw[1] = (uint64)gz;
 				q++;
 			}
+
+			
 			batchTriCount++;
 		}
 	}
@@ -1003,6 +1012,225 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	batchQ = q;
 	batchPrim = gsPrim;
 }
+
+extern "C" {
+	extern uint32 vu1GenericPRS;
+}
+static uint32 prsSetupChain[256] __attribute__((aligned(64)));
+static bool prsCodeLoaded = false;
+
+bool
+renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDir, RGBAf lightCol, RGBA matCol, bool isTriStrip)
+{
+	if(!inst || !inst->data || inst->dataSize == 0)
+		return false;
+	uint32 *firstTag = (uint32*)inst->data;
+	if((firstTag[0] & 0x70000000) != 0x60000000)
+		return false;
+	Camera *cam = engine->currentCamera;
+	if(!cam)
+		return false;
+
+	flush3DBatch();
+	ensureGsSetup();
+	bool zWrite = (renderState[ZWRITEENABLE] != 0) && (renderState[DESTBLEND] != BLENDONE);
+	bindDrawBuffer(drawBufIdx, zWrite);
+
+	Raster *texRas = (Raster*)renderStatePtr[TEXTURERASTER];
+	uint64 tex0 = uploadTextureToVram(texRas);
+	bool textured = (tex0 != 0);
+
+	uint32 srcB = renderState[SRCBLEND];
+	uint32 dstB = renderState[DESTBLEND];
+	uint64 alphaReg;
+	if(srcB == BLENDSRCALPHA && dstB == BLENDONE){
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else if(srcB == BLENDONE && dstB == BLENDONE){
+		alphaReg = (0ULL << 0) | (2ULL << 2) | (2ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else if(srcB == BLENDZERO && dstB == BLENDINVSRCCOLOR){
+		alphaReg = (2ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}else{
+		alphaReg = (0ULL << 0) | (1ULL << 2) | (0ULL << 4) | (1ULL << 6) | (0x80ULL << 32);
+	}
+
+	uint32 aFunc = renderState[ALPHATESTFUNC];
+	uint8 aRef = (uint8)((renderState[ALPHATESTREF] * 128) / 255);
+	uint64 ate = 0, atst = 1;
+	if(aFunc == ALPHAGREATEREQUAL){
+		ate = 1;
+		atst = (aRef > 0) ? 5 : 6;
+	}else if(aFunc == ALPHALESS){
+		ate = 1;
+		atst = 2;
+	}
+	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
+	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
+
+	qword_t *gq = dmaPacket;
+	int32 nRegs = textured ? 5 : 2;
+	PACK_GIFTAG(gq, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+	gq++;
+	gq->dw[0] = alphaReg; gq->dw[1] = 0x42; gq++;
+	gq->dw[0] = testReg;  gq->dw[1] = 0x47; gq++;
+	if(textured){
+		uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
+		uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
+		gq->dw[0] = tex0; gq->dw[1] = 0x06; gq++;
+		gq->dw[0] = (1ULL << 5) | (1ULL << 6); gq->dw[1] = 0x14; gq++;
+		gq->dw[0] = (wms << 0) | (wmt << 2); gq->dw[1] = 0x08; gq++;
+	}
+	gq = draw_finish(gq);
+	SyncDCache(dmaPacket, gq);
+	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, gq - dmaPacket, 0, 0);
+	dma_wait_fast();
+
+	Matrix view, mat, invWorld;
+	Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
+	view.right.x = -view.right.x;
+	view.up.x    = -view.up.x;
+	view.at.x    = -view.at.x;
+	view.pos.x   = -view.pos.x;
+	if(world){
+		Matrix::mult(&mat, world, &view);
+		Matrix::invertOrthonormal(&invWorld, world);
+	}else{
+		mat = view;
+		invWorld.setIdentity();
+	}
+
+	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
+	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 2000.0f;
+	float delta = 1.0f / (farZ - nearZ);
+	float halfInvVwX = 0.5f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
+	float halfInvVwY = 0.5f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
+	float zScale = nearZ * 16777215.0f;
+
+	bool additive = (dstB == BLENDONE);
+	bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
+	uint64 gsPrim = (uint64)(isTriStrip ? PRIM_TRIANGLE_STRIP : PRIM_TRIANGLE) |
+	                (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
+	uint64 gifLo = GIF_SET_TAG(0, 1, 1, gsPrim, GIF_FLG_PACKED, 3);
+	uint64 gifHi = 0x512ULL;
+
+	// 8 qwords de luzes em 0x3D0..0x3D7
+	float lights[8][4];
+	memset(lights, 0, sizeof(lights));
+	lights[0][0] = invWorld.right.x; lights[0][1] = invWorld.right.y; lights[0][2] = invWorld.right.z; lights[0][3] = 1.0f;
+	lights[1][0] = invWorld.up.x;    lights[1][1] = invWorld.up.y;    lights[1][2] = invWorld.up.z;    lights[1][3] = 0.0f;
+	lights[2][0] = invWorld.at.x;    lights[2][1] = invWorld.at.y;    lights[2][2] = invWorld.at.z;    lights[2][3] = 0.0f;
+	lights[4][0] = ambCol.red * 128.0f;
+	lights[4][1] = ambCol.green * 128.0f;
+	lights[4][2] = ambCol.blue * 128.0f;
+	uint32 ambType = 2; memcpy(&lights[4][3], &ambType, 4);
+	lights[5][0] = lightCol.red * 128.0f;
+	lights[5][1] = lightCol.green * 128.0f;
+	lights[5][2] = lightCol.blue * 128.0f;
+	uint32 dirType = 1; memcpy(&lights[5][3], &dirType, 4);
+	lights[6][0] = lightDir.x; lights[6][1] = lightDir.y; lights[6][2] = lightDir.z; lights[6][3] = 0.0f;
+
+	// 16 qwords de constantes em 0x3F0..0x3FF (valores exatos do skyinst.c)
+	float high[16][4];
+	memset(high, 0, sizeof(high));
+	high[0][0] =  mat.right.x * halfInvVwX + 0.5f * mat.right.z;
+	high[0][1] = -mat.right.y * halfInvVwY + 0.5f * mat.right.z;
+	high[0][3] =  mat.right.z;
+
+	high[1][0] =  mat.up.x * halfInvVwX + 0.5f * mat.up.z;
+	high[1][1] = -mat.up.y * halfInvVwY + 0.5f * mat.up.z;
+	high[1][3] =  mat.up.z;
+
+	high[2][0] =  mat.at.x * halfInvVwX + 0.5f * mat.at.z;
+	high[2][1] = -mat.at.y * halfInvVwY + 0.5f * mat.at.z;
+	high[2][3] =  mat.at.z;
+
+	high[3][0] =  mat.pos.x * halfInvVwX + 0.5f * mat.pos.z;
+	high[3][1] = -mat.pos.y * halfInvVwY + 0.5f * mat.pos.z;
+	high[3][2] =  1.0f;
+	high[3][3] =  mat.pos.z;
+
+	high[4][0] = high[4][1] = high[4][2] = high[4][3] = nearZ;
+	high[5][0] = high[5][1] = high[5][2] = high[5][3] = farZ;
+	high[6][0] = 640.0f / (2047.9374f - 320.0f);
+	high[6][1] = 448.0f / (2047.9374f - 224.0f);
+	high[7][0] = 640.0f;
+	high[7][1] = 448.0f;
+	high[7][2] = zScale;
+	high[7][3] = 0.0f;
+	high[8][0] = 0.0f;
+	high[8][1] = 0.0f;
+	high[8][2] = 0.0f;
+	high[8][3] = 0.0f;
+	high[9][0] = 2048.0f;
+	high[9][1] = 2048.0f;
+	memcpy(&high[10][0], &gifLo, 8);
+	memcpy(&high[10][2], &gifHi, 8);
+	high[11][0] = (matCol.red   / 255.0f) * 0.75f;
+	high[11][1] = (matCol.green / 255.0f) * 0.75f;
+	high[11][2] = (matCol.blue  / 255.0f) * 0.75f;
+	high[11][3] = (matCol.alpha / 255.0f) * 0.5f;
+	high[12][0] = 1.0f; high[12][1] = 0.0f; high[12][2] = 1.0f; high[12][3] = 0.0f;
+	high[13][0] = 2047.9374f - 320.0f;
+	high[13][1] = 1.0f / (2047.9374f - 320.0f);
+	high[13][2] = -2.0f * farZ * nearZ * delta;
+	high[13][3] = farZ;
+	high[14][0] = 2047.9374f - 224.0f;
+	high[14][1] = 1.0f / (2047.9374f - 224.0f);
+	high[14][2] = (farZ + nearZ) * delta;
+	high[14][3] = nearZ;
+	uint32 vuSwitch = isTriStrip ? (2 | 8) : (2 | 4 | 8);
+	memcpy(&high[15][0], &vuSwitch, 4);
+
+	uint32 *vp = prsSetupChain;
+	if(!prsCodeLoaded){
+		prsCodeLoaded = true;
+		*vp++ = 0x50000000;
+		*vp++ = (uint32)(uintptr)&vu1GenericPRS;
+		*vp++ = 0x13000000;
+		*vp++ = 0x00000000;
+	}
+
+	*vp++ = 0x10000000 | 26;
+	*vp++ = 0x00000000;
+	*vp++ = 0x03000000 | 0x000;
+	*vp++ = 0x02000000 | 0x114;
+
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+	*vp++ = 0x01000404;
+	*vp++ = 0x6C000000 | (8 << 16) | 0x3D0;
+	memcpy(vp, lights, sizeof(lights)); vp += 32;
+
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+	*vp++ = 0x01000404;
+	*vp++ = 0x6C000000 | (16 << 16) | 0x3F0;
+	memcpy(vp, high, sizeof(high)); vp += 64;
+
+	*vp++ = 0x50000000;
+	*vp++ = (uint32)(uintptr)inst->data;
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+
+	*vp++ = 0x10000000 | 1;
+	*vp++ = 0x00000000;
+	*vp++ = 0x11000000;
+	*vp++ = 0x06000000;
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+
+	*vp++ = 0x70000000;
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+	*vp++ = 0x00000000;
+
+	SyncDCache(prsSetupChain, vp);
+	SyncDCache(inst->data, inst->data + inst->dataSize);
+	*(volatile uint32*)0x10003C10 = 1;
+	dma_channel_send_chain(DMA_CHANNEL_VIF1, prsSetupChain, 0, DMA_FLAG_TRANSFERTAG, 0);
+	dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+	return true;
+}
+
 
 static Im3DVertex *im3dVerts = nil;
 static int32 im3dNumVerts = 0;

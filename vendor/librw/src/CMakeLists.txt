@@ -95,6 +95,17 @@ add_library(librw
     ps2/rwps2impl.h
     ps2/rwps2plg.h
 )
+
+if(LIBRW_PLATFORM_PS2)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/GenericPRS.o
+        COMMAND /usr/local/ps2dev/dvp/bin/dvp-as -g -I${CMAKE_CURRENT_SOURCE_DIR}/ps2/sky2 ${CMAKE_CURRENT_SOURCE_DIR}/ps2/sky2/GenericPRS.dsm -o ${CMAKE_CURRENT_BINARY_DIR}/GenericPRS.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ps2/sky2/GenericPRS.dsm
+        COMMENT "Assembling Criterion PS2 GenericPRS VU1 microcode"
+    )
+    target_sources(librw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/GenericPRS.o)
+endif()
+
 add_library(librw::librw ALIAS librw)
 
 target_include_directories(librw

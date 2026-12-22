@@ -6,6 +6,9 @@
 # macOS
 .DS_Store
 
+vendor/librw/src/librw.a
+vendor/librw/src/GenericPRS.o
+vendor/librw/src/ps2/sky2
 src/reVC
 cmakebkp.txt
 src/Makefile
