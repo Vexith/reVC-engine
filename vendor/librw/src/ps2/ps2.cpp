@@ -1046,6 +1046,8 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	Geometry *geo = atomic->geometry;
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
 	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil && !(geo->flags & Geometry::LIGHT)) {
+
+
 		InstanceDataHeader *header = (InstanceDataHeader*)geo->instData;
 		if (header && header->instanceMeshes) {
 			Frame *f = atomic->getFrame();
@@ -1201,15 +1203,15 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		meshVerts[i].a = la;
 	}
 
-	static uint16 matIndices[24576];
-	static Im3DVertex matVerts[8192];
+	static uint16 matIndices[12288];
+	static Im3DVertex matVerts[4096];
 	int32 numMats = geo->matList.numMaterials > 0 ? geo->matList.numMaterials : 1;
 	uint32 prevVtxAlpha = GetRenderState(VERTEXALPHA);
 
 	for (uint16 m = 0; m < numMats; m++) {
 		int32 idxCount = 0;
 		for (int32 t = 0; t < geo->numTriangles; t++) {
-			if (geo->triangles[t].matId == m && idxCount + 3 <= 24576) {
+			if (geo->triangles[t].matId == m && idxCount + 3 <= 12288) {
 				matIndices[idxCount++] = geo->triangles[t].v[0];
 				matIndices[idxCount++] = geo->triangles[t].v[1];
 				matIndices[idxCount++] = geo->triangles[t].v[2];

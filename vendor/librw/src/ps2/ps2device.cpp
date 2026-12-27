@@ -986,15 +986,23 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 		uint32 *scan = firstTag + 4;
 		uint32 *scanEnd = (uint32*)(inst->data + inst->dataSize);
 		while(scan < scanEnd){
+			uint32 *cmdPtr = scan;
 			uint32 w = *scan++;
 			if((w & 0x60000000) == 0x60000000){
 				uint32 nv = (w >> 16) & 0xFF;
+				uint32 addr = w & 0x3FF;
 				if(nv == 0 || nv > 69)
 					return false;
 				uint32 shift = (w >> 24) & 3;
 				uint32 elemBytes = (shift == 0) ? 4 : (shift == 1 ? 2 : (shift == 2 ? 1 : 2));
 				uint32 uBytes = (((w >> 26) & 3) + 1) * elemBytes;
-				scan += (uBytes * nv + 3) >> 2;
+				uint32 words = (uBytes * nv + 3) >> 2;
+				if((w & 0x8000) == 0 && addr >= 0x3D0 && addr < 0x3F0){
+					*cmdPtr = 0x00000000;
+					for(uint32 z = 0; z < words; z++)
+						scan[z] = 0x00000000;
+				}
+				scan += words;
 			}else{
 				uint32 cmd = w & 0x7F000000;
 				if(cmd == 0x20000000) scan += 1;

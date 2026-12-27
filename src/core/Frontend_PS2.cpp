@@ -2208,7 +2208,7 @@ CMenuManager::WorkOutMenuState(uint8 bExit)
 		}
 	}
 
-	if ( m_bSaveMenuActive && !m_bInSaveZone && !TheMemoryCard._bunk2)
+	if ( m_bSaveMenuActive && !m_bInSaveZone)
 	{
 		m_bSaveMenuActive = false;
 		m_bInSaveZone = true;
