@@ -1023,6 +1023,7 @@ objUninstance(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	geo->generateTriangles(bits);
 	rwFree(flags);
 	geo->flags &= ~Geometry::NATIVE;
+	geo->flags |= Geometry::MODULATE;
 	unconvertADC(geo);
 	destroyNativeData(geo, 0, 0);
 /*
@@ -1041,67 +1042,44 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	if (!atomic || !atomic->geometry)
 		return;
 	Camera *cam = (Camera*)engine->currentCamera;
-	if (cam && cam->getFrame()) {
-		Sphere *bs = atomic->getWorldBoundingSphere();
-		if (bs) {
-			Matrix view;
-			Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
-			V3d c;
-			V3d::transformPoints(&c, &bs->center, 1, &view);
-			float r = bs->radius;
-			if (c.z + r < cam->nearPlane || c.z - r > cam->farPlane)
-				return;
-			float maxZ = c.z > 0.1f ? c.z : 0.1f;
-			float limX = maxZ * cam->viewWindow.x + r * 1.15f;
-			float limY = maxZ * cam->viewWindow.y + r * 1.15f;
-			if (c.x < -limX || c.x > limX || c.y < -limY || c.y > limY)
-				return;
-			if (c.z > 35.0f && (r * 320.0f) < (c.z * cam->viewWindow.x * 1.5f))
-				return;
-			if (c.z - r > 3.0f) {
-				float invNear = 1.0f / (c.z - r);
-				float invVwX = 320.0f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
-				float invVwY = 224.0f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
-				float cx = 320.0f + (c.x / c.z) * invVwX;
-				float cy = 224.0f - (c.y / c.z) * invVwY;
-				float rx = r * invNear * invVwX;
-				float ry = r * invNear * invVwY;
-				if (isSphereOccluded(cx - rx, cy - ry, cx + rx, cy + ry, invNear))
-					return;
-			}
-		}
-	}
 
 	Geometry *geo = atomic->geometry;
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
-	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil) {
+	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil && !(geo->flags & Geometry::LIGHT)) {
 		InstanceDataHeader *header = (InstanceDataHeader*)geo->instData;
 		if (header && header->instanceMeshes) {
 			Frame *f = atomic->getFrame();
 			Matrix *ltm = f ? f->getLTM() : nil;
-			V3d ldir = { 0.577f, 0.577f, 0.577f };
-			RGBAf lcol = { 0.8f, 0.8f, 0.8f, 1.0f };
-			RGBAf acol = { 0.35f, 0.35f, 0.35f, 1.0f };
+			V3d ldir = { -0.577f, -0.577f, -0.577f };
+			RGBAf lcol = { 0.85f, 0.85f, 0.80f, 1.0f };
+			RGBAf acol = { 0.45f, 0.45f, 0.48f, 1.0f };
 			WorldLights wlights;
 			if (engine->currentWorld) {
 				((World*)engine->currentWorld)->enumerateLights(atomic, &wlights);
-				acol = wlights.ambient;
+				if (wlights.ambient.red > 0.001f || wlights.ambient.green > 0.001f || wlights.ambient.blue > 0.001f)
+					acol = wlights.ambient;
 				if (wlights.numDirectionals > 0 && wlights.directionals[0]) {
 					lcol = wlights.directionals[0]->color;
 					ldir = wlights.directionals[0]->getFrame()->getLTM()->at;
 				}
 			}
 			bool isStrip = geo->meshHeader ? ((geo->meshHeader->flags & MeshHeader::TRISTRIP) != 0) : true;
+			bool hasLight = (geo->flags & Geometry::LIGHT) != 0;
 			bool allOk = true;
 			for (uint32 i = 0; i < header->numMeshes; i++) {
 				InstanceData *inst = &header->instanceMeshes[i];
 				Material *mat = inst->material;
 				RGBA matCol = mat ? mat->color : makeRGBA(255, 255, 255, 255);
+				if (matCol.red != 255 || matCol.green != 255 || matCol.blue != 255 || matCol.alpha != 255) {
+					allOk = false;
+					break;
+				}
 				if (mat && mat->texture)
+
 					SetRenderStatePtr(TEXTURERASTER, mat->texture->raster);
 				else
 					SetRenderStatePtr(TEXTURERASTER, nil);
-				if (!renderNativeMeshGenericPRS(inst, ltm, acol, ldir, lcol, matCol, isStrip)) {
+				if (!renderNativeMeshGenericPRS(inst, ltm, acol, ldir, lcol, matCol, isStrip, hasLight)) {
 					allOk = false;
 					break;
 				}
@@ -1224,7 +1202,9 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	}
 
 	static uint16 matIndices[24576];
+	static Im3DVertex matVerts[8192];
 	int32 numMats = geo->matList.numMaterials > 0 ? geo->matList.numMaterials : 1;
+	uint32 prevVtxAlpha = GetRenderState(VERTEXALPHA);
 
 	for (uint16 m = 0; m < numMats; m++) {
 		int32 idxCount = 0;
@@ -1239,6 +1219,29 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 			continue;
 
 		Material *mat = (m < geo->matList.numMaterials) ? geo->matList.materials[m] : nil;
+		uint8 mr = mat ? mat->color.red : 255;
+		uint8 mg = mat ? mat->color.green : 255;
+		uint8 mb = mat ? mat->color.blue : 255;
+		uint8 ma = mat ? mat->color.alpha : 255;
+
+		Im3DVertex *drawVerts = meshVerts;
+		if (mr != 255 || mg != 255 || mb != 255 || ma != 255) {
+			for (int32 k = 0; k < idxCount; k++) {
+				uint16 vi = matIndices[k];
+				if (vi < nVerts) {
+					matVerts[vi] = meshVerts[vi];
+					matVerts[vi].r = (uint8)((meshVerts[vi].r * mr) / 255);
+					matVerts[vi].g = (uint8)((meshVerts[vi].g * mg) / 255);
+					matVerts[vi].b = (uint8)((meshVerts[vi].b * mb) / 255);
+					matVerts[vi].a = (uint8)((meshVerts[vi].a * ma) / 255);
+				}
+			}
+			drawVerts = matVerts;
+		}
+
+		if (ma < 255)
+			SetRenderState(VERTEXALPHA, 1);
+
 		if (mat && mat->texture && mat->texture->raster) {
 			SetRenderState(TEXTUREADDRESSU, mat->texture->getAddressU());
 			SetRenderState(TEXTUREADDRESSV, mat->texture->getAddressV());
@@ -1246,7 +1249,8 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 		} else {
 			SetRenderStatePtr(TEXTURERASTER, nil);
 		}
-		render3DIndexedTriangles(meshVerts, nVerts, matIndices, idxCount, ltm, false);
+		render3DIndexedTriangles(drawVerts, nVerts, matIndices, idxCount, ltm, false);
+		SetRenderState(VERTEXALPHA, prevVtxAlpha);
 	}
 }
 

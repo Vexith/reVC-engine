@@ -49,6 +49,7 @@ COneSheet::RemoveFromList(void)
 void
 CRubbish::Render(void)
 {
+	return;
 	int type;
 
 	if(RubbishVisibility == 0)
@@ -230,6 +231,7 @@ static float aAnimations[3][34] = {
 void
 CRubbish::Update(void)
 {
+	return;
 	bool foundGround;
 
 	// FRAMETIME

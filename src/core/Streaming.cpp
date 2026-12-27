@@ -227,8 +227,8 @@ CStreaming::Init2(void)
 
 	// PC only, figure out how much memory we got
 #ifdef GTA_PS2
-	ms_memoryAvailable = 8 * 1024 * 1024;
-	desiredNumVehiclesLoaded = 6;
+	ms_memoryAvailable = 6 * 1024 * 1024;
+	desiredNumVehiclesLoaded = 3;
 #elif defined(GTA_PC
 #define MB (1024*1024)
 #ifdef FIX_BUGS
@@ -654,10 +654,10 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 
 			// Set fading for some objects
 			if(mi->IsSimple() && !smi->m_isBigBuilding){
-				if(ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_NOFADE)
+				//if(ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_NOFADE)
 					smi->m_alpha = 255;
-				else
-					smi->m_alpha = 0;
+				//else
+				//	smi->m_alpha = 0;
 			}
 
 			if(CanRemoveModel(streamId))
@@ -3050,9 +3050,11 @@ CStreaming::DeleteRwObjectsBehindCameraInSectorList(CPtrList &list, size_t mem)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(CGame::IsInInterior() && e->m_area == CGame::currArea)
+			continue;
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
 		   e->m_rwObject && ms_aInfoForModel[e->GetModelIndex()].m_next &&
-		   FindPlayerPed()->m_pCurSurface != e){
+		   FindPlayerPed()->m_pCurSurface != e){{
 			e->DeleteRwObject();
 			if (CModelInfo::GetModelInfo(e->GetModelIndex())->GetNumRefs() == 0) {
 				RemoveModel(e->GetModelIndex());
@@ -3062,6 +3064,7 @@ CStreaming::DeleteRwObjectsBehindCameraInSectorList(CPtrList &list, size_t mem)
 		}
 	}
 	return false;
+	}
 }
 
 bool
@@ -3072,6 +3075,8 @@ CStreaming::DeleteRwObjectsNotInFrustumInSectorList(CPtrList &list, size_t mem)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		if(CGame::IsInInterior() && e->m_area == CGame::currArea)
+			continue;
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
 		   e->m_rwObject && (!e->IsVisible() || e->bOffscreen) && ms_aInfoForModel[e->GetModelIndex()].m_next){
 			e->DeleteRwObject();
@@ -3090,7 +3095,7 @@ CStreaming::MakeSpaceFor(int32 size)
 {
 #ifdef GTA_PS2
 	if (ms_memoryAvailable == 0)
-		ms_memoryAvailable = 8 * 1024 * 1024;
+		ms_memoryAvailable = 6 * 1024 * 1024;
 #elif defined(FIX_BUGS)
 #define MB (1024 * 1024)
 	if(ms_memoryAvailable == 0) {
@@ -3122,6 +3127,8 @@ CStreaming::LoadScene(const CVector &pos)
 	}
 	CRenderer::m_loadingPriority = false;
 	DeleteAllRwObjects();
+	RemoveBuildingsNotInArea(CGame::currArea);
+	while(ms_memoryUsed > 3 * 1024 * 1024 && RemoveLeastUsedModel(0));
 	if(level == LEVEL_GENERIC)
 		level = CGame::currLevel;
 	CGame::currLevel = level;

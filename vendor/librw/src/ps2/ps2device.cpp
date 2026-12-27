@@ -78,6 +78,9 @@ isSphereOccluded(float minX, float minY, float maxX, float maxY, float maxInvZ)
 
 static int32 lastBufIdx = -1;
 static bool lastZEnable = false;
+static uint64 lastPrsTex0 = ~0ULL;
+static uint64 lastPrsAlpha = ~0ULL;
+static uint64 lastPrsTest = ~0ULL;
 
 static void
 flush3DBatch(void)
@@ -87,6 +90,7 @@ flush3DBatch(void)
 		batchTriCount = 0;
 		return;
 	}
+	lastPrsTex0 = ~0ULL;
 	PACK_GIFTAG(batchTagPtr, GIF_SET_TAG(batchTriCount * 3, 0, 1, batchPrim, GIF_FLG_PACKED, 3), 0x512);
 	batchQ = draw_finish(batchQ);
 	SyncDCache(dmaPacket, batchQ);
@@ -735,7 +739,8 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 	}
 
 	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
-	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 2000.0f;
+	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 420.0f;
+	if(farZ > 420.0f) farZ = 420.0f;
 	float invVwX = 320.0f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
 	float invVwY = 224.0f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
 
@@ -904,61 +909,8 @@ render3DIndexedTriangles(Im3DVertex *verts, int32 numVerts, uint16 *indices, int
 			if(area == 0.0f)
 				continue;
 			
-
-
-						bool additive = (renderState[DESTBLEND] == BLENDONE);
+			bool additive = (renderState[DESTBLEND] == BLENDONE);
 			bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
-			if(zWrite && !alphaBlend && ate == 0){
-				float tMinX = tri[0]->sx, tMaxX = tri[0]->sx;
-				float tMinY = tri[0]->sy, tMaxY = tri[0]->sy;
-				float minInvZ = tri[0]->invZ;
-				for(int32 k = 1; k < 3; k++){
-					if(tri[k]->sx < tMinX) tMinX = tri[k]->sx;
-					if(tri[k]->sx > tMaxX) tMaxX = tri[k]->sx;
-					if(tri[k]->sy < tMinY) tMinY = tri[k]->sy;
-					if(tri[k]->sy > tMaxY) tMaxY = tri[k]->sy;
-					if(tri[k]->invZ < minInvZ) minInvZ = tri[k]->invZ;
-				}
-				int32 gx0 = (int32)(tMinX * (1.0f / 16.0f)) + 1;
-				int32 gx1 = (int32)(tMaxX * (1.0f / 16.0f)) - 1;
-				int32 gy0 = (int32)(tMinY * (1.0f / 16.0f)) + 1;
-				int32 gy1 = (int32)(tMaxY * (1.0f / 16.0f)) - 1;
-				if(gx0 < 0) gx0 = 0;
-				if(gy0 < 0) gy0 = 0;
-				if(gx1 > 39) gx1 = 39;
-				if(gy1 > 27) gy1 = 27;
-				if(gx0 <= gx1 && gy0 <= gy1){
-					float x0 = tri[0]->sx, y0 = tri[0]->sy;
-					float x1 = tri[1]->sx, y1 = tri[1]->sy;
-					float x2 = tri[2]->sx, y2 = tri[2]->sy;
-					float dx01 = x1 - x0, dy01 = y1 - y0;
-					float dx12 = x2 - x1, dy12 = y2 - y1;
-					float dx20 = x0 - x2, dy20 = y0 - y2;
-					bool pos = (area > 0.0f);
-					for(int32 ty = gy0; ty <= gy1; ty++){
-						float py0 = ty * 16.0f, py1 = py0 + 16.0f;
-						for(int32 tx = gx0; tx <= gx1; tx++){
-							if(occGrid[ty][tx] >= minInvZ)
-								continue;
-							float px0 = tx * 16.0f, px1 = px0 + 16.0f;
-							float cx[4] = { px0, px1, px0, px1 };
-							float cy[4] = { py0, py0, py1, py1 };
-							bool inside = true;
-							for(int32 c = 0; c < 4; c++){
-								float e0 = dx01 * (cy[c] - y0) - dy01 * (cx[c] - x0);
-								float e1 = dx12 * (cy[c] - y1) - dy12 * (cx[c] - x1);
-								float e2 = dx20 * (cy[c] - y2) - dy20 * (cx[c] - x2);
-								if(pos ? (e0 < 0.0f || e1 < 0.0f || e2 < 0.0f) : (e0 > 0.0f || e1 > 0.0f || e2 > 0.0f)){
-									inside = false;
-									break;
-								}
-							}
-							if(inside)
-								occGrid[ty][tx] = minInvZ;
-						}
-					}
-				}
-			}
 			uint64 triPrim = (uint64)PRIM_TRIANGLE | (1ULL << 3) | ((textured ? 1ULL : 0ULL) << 4) | ((alphaBlend ? 1ULL : 0ULL) << 6);
 
 			if((q - dmaPacket) > 15000 || (batchTriCount > 0 && triPrim != gsPrim)){
@@ -1019,14 +971,40 @@ extern "C" {
 static uint32 prsSetupChain[256] __attribute__((aligned(64)));
 static bool prsCodeLoaded = false;
 
+
+
 bool
-renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDir, RGBAf lightCol, RGBA matCol, bool isTriStrip)
+renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d lightDir, RGBAf lightCol, RGBA matCol, bool isTriStrip, bool hasLight)
 {
 	if(!inst || !inst->data || inst->dataSize == 0)
 		return false;
 	uint32 *firstTag = (uint32*)inst->data;
 	if((firstTag[0] & 0x70000000) != 0x60000000)
 		return false;
+
+	{
+		uint32 *scan = firstTag + 4;
+		uint32 *scanEnd = (uint32*)(inst->data + inst->dataSize);
+		while(scan < scanEnd){
+			uint32 w = *scan++;
+			if((w & 0x60000000) == 0x60000000){
+				uint32 nv = (w >> 16) & 0xFF;
+				if(nv == 0 || nv > 69)
+					return false;
+				uint32 shift = (w >> 24) & 3;
+				uint32 elemBytes = (shift == 0) ? 4 : (shift == 1 ? 2 : (shift == 2 ? 1 : 2));
+				uint32 uBytes = (((w >> 26) & 3) + 1) * elemBytes;
+				scan += (uBytes * nv + 3) >> 2;
+			}else{
+				uint32 cmd = w & 0x7F000000;
+				if(cmd == 0x20000000) scan += 1;
+				else if(cmd == 0x30000000 || cmd == 0x31000000) scan += 4;
+				else if(cmd == 0x4A000000) scan += ((w >> 16) & 0xFF) * 2;
+				else if(cmd == 0x50000000 || cmd == 0x51000000) scan += (w & 0xFFFF) * 4;
+			}
+		}
+	}
+
 	Camera *cam = engine->currentCamera;
 	if(!cam)
 		return false;
@@ -1066,23 +1044,28 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	uint64 ztst = renderState[ZTESTENABLE] ? 2ULL : 1ULL;
 	uint64 testReg = (ate << 0) | (atst << 1) | ((uint64)aRef << 4) | (1ULL << 16) | (ztst << 17);
 
-	qword_t *gq = dmaPacket;
-	int32 nRegs = textured ? 5 : 2;
-	PACK_GIFTAG(gq, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
-	gq++;
-	gq->dw[0] = alphaReg; gq->dw[1] = 0x42; gq++;
-	gq->dw[0] = testReg;  gq->dw[1] = 0x47; gq++;
-	if(textured){
-		uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
-		uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
-		gq->dw[0] = tex0; gq->dw[1] = 0x06; gq++;
-		gq->dw[0] = (1ULL << 5) | (1ULL << 6); gq->dw[1] = 0x14; gq++;
-		gq->dw[0] = (wms << 0) | (wmt << 2); gq->dw[1] = 0x08; gq++;
+	if(tex0 != lastPrsTex0 || alphaReg != lastPrsAlpha || testReg != lastPrsTest){
+		lastPrsTex0 = tex0;
+		lastPrsAlpha = alphaReg;
+		lastPrsTest = testReg;
+		qword_t *gq = dmaPacket;
+		int32 nRegs = textured ? 5 : 2;
+		PACK_GIFTAG(gq, GIF_SET_TAG(nRegs, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
+		gq++;
+		gq->dw[0] = alphaReg; gq->dw[1] = 0x42; gq++;
+		gq->dw[0] = testReg;  gq->dw[1] = 0x47; gq++;
+		if(textured){
+			uint64 wms = (renderState[TEXTUREADDRESSU] == Texture::CLAMP) ? 1ULL : 0ULL;
+			uint64 wmt = (renderState[TEXTUREADDRESSV] == Texture::CLAMP) ? 1ULL : 0ULL;
+			gq->dw[0] = tex0; gq->dw[1] = 0x06; gq++;
+			gq->dw[0] = (1ULL << 5) | (1ULL << 6); gq->dw[1] = 0x14; gq++;
+			gq->dw[0] = (wms << 0) | (wmt << 2); gq->dw[1] = 0x08; gq++;
+		}
+		gq = draw_finish(gq);
+		SyncDCache(dmaPacket, gq);
+		dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, gq - dmaPacket, 0, 0);
+		dma_wait_fast();
 	}
-	gq = draw_finish(gq);
-	SyncDCache(dmaPacket, gq);
-	dma_channel_send_normal(DMA_CHANNEL_GIF, dmaPacket, gq - dmaPacket, 0, 0);
-	dma_wait_fast();
 
 	Matrix view, mat, invWorld;
 	Matrix::invertOrthonormal(&view, cam->getFrame()->getLTM());
@@ -1099,11 +1082,12 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	}
 
 	float nearZ = cam->nearPlane > 0.05f ? cam->nearPlane : 0.5f;
-	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 2000.0f;
+	float farZ  = cam->farPlane > nearZ ? cam->farPlane : 420.0f;
+	if(farZ > 420.0f) farZ = 420.0f;
 	float delta = 1.0f / (farZ - nearZ);
 	float halfInvVwX = 0.5f / (cam->viewWindow.x > 0.001f ? cam->viewWindow.x : 1.0f);
 	float halfInvVwY = 0.5f / (cam->viewWindow.y > 0.001f ? cam->viewWindow.y : 1.0f);
-	float zScale = nearZ * 16777215.0f;
+	float zScale = nearZ * 1048575.0f;
 
 	bool additive = (dstB == BLENDONE);
 	bool alphaBlend = (renderState[VERTEXALPHA] != 0) || additive;
@@ -1118,13 +1102,13 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	lights[0][0] = invWorld.right.x; lights[0][1] = invWorld.right.y; lights[0][2] = invWorld.right.z; lights[0][3] = 1.0f;
 	lights[1][0] = invWorld.up.x;    lights[1][1] = invWorld.up.y;    lights[1][2] = invWorld.up.z;    lights[1][3] = 0.0f;
 	lights[2][0] = invWorld.at.x;    lights[2][1] = invWorld.at.y;    lights[2][2] = invWorld.at.z;    lights[2][3] = 0.0f;
-	lights[4][0] = ambCol.red * 128.0f;
-	lights[4][1] = ambCol.green * 128.0f;
-	lights[4][2] = ambCol.blue * 128.0f;
+	lights[4][0] = ambCol.red * 255.0f + 45.0f;
+	lights[4][1] = ambCol.green * 255.0f + 45.0f;
+	lights[4][2] = ambCol.blue * 255.0f + 45.0f;
 	uint32 ambType = 2; memcpy(&lights[4][3], &ambType, 4);
-	lights[5][0] = lightCol.red * 128.0f;
-	lights[5][1] = lightCol.green * 128.0f;
-	lights[5][2] = lightCol.blue * 128.0f;
+	lights[5][0] = lightCol.red * 255.0f;
+	lights[5][1] = lightCol.green * 255.0f;
+	lights[5][2] = lightCol.blue * 255.0f;
 	uint32 dirType = 1; memcpy(&lights[5][3], &dirType, 4);
 	lights[6][0] = lightDir.x; lights[6][1] = lightDir.y; lights[6][2] = lightDir.z; lights[6][3] = 0.0f;
 
@@ -1151,7 +1135,7 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	high[4][0] = high[4][1] = high[4][2] = high[4][3] = nearZ;
 	high[5][0] = high[5][1] = high[5][2] = high[5][3] = farZ;
 	high[6][0] = 640.0f / (2047.9374f - 320.0f);
-	high[6][1] = 448.0f / (2047.9374f - 224.0f);
+	high[6][1] = 448.0f / (2047.9374f - 320.0f);
 	high[7][0] = 640.0f;
 	high[7][1] = 448.0f;
 	high[7][2] = zScale;

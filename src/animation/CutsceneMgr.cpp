@@ -196,6 +196,7 @@ CCutsceneMgr::LoadCutsceneData(const char *szCutsceneName)
 	ms_pCutsceneDir->ReadDirFile("ANIM\\CUTS.DIR");
 
 	CStreaming::RemoveUnusedModelsInLoadedList();
+	CStreaming::RemoveAllUnusedModels();
 	CGame::DrasticTidyUpMemory(true);
 
 	strcpy(ms_cutsceneName, szCutsceneName);
@@ -555,7 +556,9 @@ CCutsceneMgr::Update(void)
 		}
 }
 
-bool CCutsceneMgr::HasCutsceneFinished(void) { return !bCamLoaded || TheCamera.GetPositionAlongSpline() == 1.0f; }
+bool CCutsceneMgr::HasCutsceneFinished(void) { 
+	return !bCamLoaded || TheCamera.GetPositionAlongSpline() == 1.0f || (ms_running && ms_cutsceneTimer * 1000.0f >= (float)TheCamera.GetCutSceneFinishTime()); 
+}
 
 void
 CCutsceneMgr::LoadAnimationUncompressed(char const* name)
