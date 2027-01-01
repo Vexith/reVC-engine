@@ -979,10 +979,11 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	if(!inst || !inst->data || inst->dataSize == 0)
 		return false;
 	uint32 *firstTag = (uint32*)inst->data;
-	if((firstTag[0] & 0x70000000) != 0x60000000)
+	uint32 firstId = firstTag[0] & 0x70000000;
+	if(firstId != 0x60000000 && firstId != 0x10000000 && firstId != 0x30000000)
 		return false;
 
-	{
+	if(firstId == 0x60000000){
 		uint32 *scan = firstTag + 4;
 		uint32 *scanEnd = (uint32*)(inst->data + inst->dataSize);
 		while(scan < scanEnd){
@@ -1104,21 +1105,24 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	uint64 gifLo = GIF_SET_TAG(0, 1, 1, gsPrim, GIF_FLG_PACKED, 3);
 	uint64 gifHi = 0x512ULL;
 
-	// 8 qwords de luzes em 0x3D0..0x3D7
+	
 	float lights[8][4];
 	memset(lights, 0, sizeof(lights));
 	lights[0][0] = invWorld.right.x; lights[0][1] = invWorld.right.y; lights[0][2] = invWorld.right.z; lights[0][3] = 1.0f;
 	lights[1][0] = invWorld.up.x;    lights[1][1] = invWorld.up.y;    lights[1][2] = invWorld.up.z;    lights[1][3] = 0.0f;
 	lights[2][0] = invWorld.at.x;    lights[2][1] = invWorld.at.y;    lights[2][2] = invWorld.at.z;    lights[2][3] = 0.0f;
-	lights[4][0] = ambCol.red * 255.0f + 45.0f;
-	lights[4][1] = ambCol.green * 255.0f + 45.0f;
-	lights[4][2] = ambCol.blue * 255.0f + 45.0f;
-	uint32 ambType = 2; memcpy(&lights[4][3], &ambType, 4);
-	lights[5][0] = lightCol.red * 255.0f;
-	lights[5][1] = lightCol.green * 255.0f;
-	lights[5][2] = lightCol.blue * 255.0f;
-	uint32 dirType = 1; memcpy(&lights[5][3], &dirType, 4);
-	lights[6][0] = lightDir.x; lights[6][1] = lightDir.y; lights[6][2] = lightDir.z; lights[6][3] = 0.0f;
+	if (hasLight) {
+		lights[4][0] = ambCol.red * 255.0f;
+		lights[4][1] = ambCol.green * 255.0f;
+		lights[4][2] = ambCol.blue * 255.0f;
+		uint32 ambType = 2; memcpy(&lights[4][3], &ambType, 4);
+		lights[5][0] = lightCol.red * 255.0f;
+		lights[5][1] = lightCol.green * 255.0f;
+		lights[5][2] = lightCol.blue * 255.0f;
+		uint32 dirType = 1; memcpy(&lights[5][3], &dirType, 4);
+		lights[6][0] = lightDir.x; lights[6][1] = lightDir.y; lights[6][2] = lightDir.z; lights[6][3] = 0.0f;
+	}
+
 
 	// 16 qwords de constantes em 0x3F0..0x3FF (valores exatos do skyinst.c)
 	float high[16][4];
@@ -1156,10 +1160,11 @@ renderNativeMeshGenericPRS(InstanceData *inst, Matrix *world, RGBAf ambCol, V3d 
 	high[9][1] = 2048.0f;
 	memcpy(&high[10][0], &gifLo, 8);
 	memcpy(&high[10][2], &gifHi, 8);
-	high[11][0] = (matCol.red   / 255.0f) * 0.75f;
-	high[11][1] = (matCol.green / 255.0f) * 0.75f;
-	high[11][2] = (matCol.blue  / 255.0f) * 0.75f;
-	high[11][3] = (matCol.alpha / 255.0f) * 0.5f;
+	float colScale = textured ? (128.01f / 255.0f) : (255.01f / 255.0f);
+	high[11][0] = (matCol.red   / 255.0f) * colScale;
+	high[11][1] = (matCol.green / 255.0f) * colScale;
+	high[11][2] = (matCol.blue  / 255.0f) * colScale;
+	high[11][3] = (matCol.alpha / 255.0f) * (128.01f / 255.0f);
 	high[12][0] = 1.0f; high[12][1] = 0.0f; high[12][2] = 1.0f; high[12][3] = 0.0f;
 	high[13][0] = 2047.9374f - 320.0f;
 	high[13][1] = 1.0f / (2047.9374f - 320.0f);

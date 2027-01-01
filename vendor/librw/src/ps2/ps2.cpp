@@ -1046,8 +1046,6 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	Geometry *geo = atomic->geometry;
 	Skin *skinCheck = skinGlobals.geoOffset ? Skin::get(geo) : nil;
 	if ((geo->flags & Geometry::NATIVE) && geo->instData && skinCheck == nil && !(geo->flags & Geometry::LIGHT)) {
-
-
 		InstanceDataHeader *header = (InstanceDataHeader*)geo->instData;
 		if (header && header->instanceMeshes) {
 			Frame *f = atomic->getFrame();
@@ -1072,10 +1070,10 @@ static void objRender(rw::ObjPipeline *rwpipe, Atomic *atomic)
 				InstanceData *inst = &header->instanceMeshes[i];
 				Material *mat = inst->material;
 				RGBA matCol = mat ? mat->color : makeRGBA(255, 255, 255, 255);
-				if (matCol.red != 255 || matCol.green != 255 || matCol.blue != 255 || matCol.alpha != 255) {
+				/*if (matCol.red != 255 || matCol.green != 255 || matCol.blue != 255 || matCol.alpha != 255) {
 					allOk = false;
 					break;
-				}
+				}*/
 				if (mat && mat->texture)
 
 					SetRenderStatePtr(TEXTURERASTER, mat->texture->raster);
