@@ -12,8 +12,11 @@ enum Config {
 	NUMCDIMAGES = 6, // gta3.img duplicates (not used on PC)
 	MAX_CDIMAGES = 8, // additional cdimages
 	MAX_CDCHANNELS = 5,
-
-	MODELINFOSIZE = 6500,	// 4900 on PS2
+#ifdef GTA_PS2
+	MODELINFOSIZE = 4900,	// 4900 on PS2
+#else
+	MODELINFOSIZE = 6500,
+#endif
 	TXDSTORESIZE = 1385,
 	COLSTORESIZE = 31,
 	EXTRADIRSIZE = 256,

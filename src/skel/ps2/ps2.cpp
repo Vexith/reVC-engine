@@ -22,7 +22,8 @@ void ps2_init_hardware() {
     SifLoadModule("rom0:PADMAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);
     SifLoadModule("rom0:MCSERV", 0, NULL);
-
+    if (SifLoadModule("cdrom0:\\SYSTEM\\CDSTREAM.IRX;1", 0, NULL) < 0)
+        SifLoadModule("host:SYSTEM/CDSTREAM.IRX", 0, NULL);
     mcInit(MC_TYPE_MC);
 }
 

@@ -1023,7 +1023,7 @@ struct DMAGIFUpload
 RwTexture*
 MoveTextureMemoryCB(RwTexture* texture, void* pData)
 {
-#ifdef GTA_PS2
+#if defined(GTA_PS2) && !defined(LIBRW)
 	bool* pRet = (bool*)pData;
 	RwRaster* raster = RwTextureGetRaster(texture);
 	_SkyRasterExt* rasterExt = RASTEREXTFROMRASTER(raster);
@@ -1197,37 +1197,20 @@ TidyUpModelInfo(CBaseModelInfo* modelInfo, bool onlyone)
 void CGame::DrasticTidyUpMemory(bool flushDraw)
 {
 #ifdef USE_CUSTOM_ALLOCATOR
-	bool removedCol = false;
-
 	TidyUpMemory(true, flushDraw);
 
 	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CStreaming::RemoveIslandsNotUsed(LEVEL_INDUSTRIAL);
-		CStreaming::RemoveIslandsNotUsed(LEVEL_COMMERCIAL);
-		CStreaming::RemoveIslandsNotUsed(LEVEL_SUBURBAN);
+		CStreaming::RemoveIslandsNotUsed(currLevel);
 		TidyUpMemory(true, flushDraw);
 	}
 
 	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CModelInfo::RemoveColModelsFromOtherLevels(LEVEL_GENERIC);
+		CStreaming::RemoveUnusedBigBuildings(currLevel);
 		TidyUpMemory(true, flushDraw);
-		removedCol = true;
-	}
-
-	if (gMainHeap.GetLargestFreeBlock() < 200000 && !playingIntro) {
-		CStreaming::RemoveBigBuildings(LEVEL_INDUSTRIAL);
-		CStreaming::RemoveBigBuildings(LEVEL_COMMERCIAL);
-		CStreaming::RemoveBigBuildings(LEVEL_SUBURBAN);
-		TidyUpMemory(true, flushDraw);
-	}
-
-	if (removedCol) {
-		// different on PS2
-		CFileLoader::LoadCollisionFromDatFile(CCollision::ms_collisionInMemory);
 	}
 
 	if (!playingIntro)
-		CStreaming::RequestBigBuildings(currLevel);
+		CStreaming::RequestBigBuildings(currLevel, TheCamera.GetPosition());
 
 	CStreaming::LoadAllRequestedModels(true);
 #endif
@@ -1240,7 +1223,7 @@ void CGame::TidyUpMemory(bool moveTextures, bool flushDraw)
 
 	if (moveTextures) {
 		if (flushDraw) {
-#ifdef GTA_PS2
+#if defined(GTA_PS2) && !defined(LIBRW)
 			for (int i = 0; i < sweMaxFlips + 1; i++) {
 #else
 			for (int i = 0; i < 5; i++) {	// probably more than needed

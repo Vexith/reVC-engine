@@ -6,7 +6,9 @@
 #include "Streaming.h"
 #include "FileLoader.h"
 #include "Collision.h"
+#include "Camera.h"
 #include "MemoryHeap.h"
+#include <climits>
 
 // TODO(MIAMI)
 
@@ -42,6 +44,10 @@ CMemoryHeap::Init(uint32 total)
 	m_unkMemId = -1;
 
 	uint8 *mem = (uint8*)malloc(total);
+	while (!mem && total > 2 * 1024 * 1024) {
+		total -= 256 * 1024;
+		mem = (uint8*)malloc(total);
+	}
 	assert(mem);
 	assert(((uintptr)mem & 0xF) == 0);
 	m_start = (HeapBlockDesc*)mem;
@@ -161,50 +167,37 @@ CMemoryHeap::Malloc(uint32 size)
 	static bool removeIslands = false;
 	static bool removeBigBuildings = false;
 	size_t initialMemoryUsed = CStreaming::ms_memoryUsed;
-	CStreaming::MakeSpaceFor(0xCFE800 - CStreaming::ms_memoryUsed);
+	CStreaming::MakeSpaceFor(size + 0x10000);
 	if (recursion > 10)
 		CGame::TidyUpMemory(true, false);
 	else if (recursion > 6)
 		CGame::TidyUpMemory(false, true);
-	if (initialMemoryUsed == CStreaming::ms_memoryUsed && recursion > 11) {
-		if (!removeCollision && !CGame::playingIntro) {
-			CModelInfo::RemoveColModelsFromOtherLevels(LEVEL_GENERIC);
-			removeCollision = true;
-		}
-		else if (!removeIslands && !CGame::playingIntro) {
-			CStreaming::RemoveIslandsNotUsed(LEVEL_INDUSTRIAL);
-			CStreaming::RemoveIslandsNotUsed(LEVEL_COMMERCIAL);
-			CStreaming::RemoveIslandsNotUsed(LEVEL_SUBURBAN);
+		if (initialMemoryUsed == CStreaming::ms_memoryUsed && recursion > 11) {
+		if (!removeIslands && !CGame::playingIntro) {
+			CStreaming::RemoveIslandsNotUsed(CGame::currLevel);
 			removeIslands = true;
 		}
 		else if (!removeBigBuildings) {
-			CStreaming::RemoveBigBuildings(LEVEL_INDUSTRIAL);
-			CStreaming::RemoveBigBuildings(LEVEL_COMMERCIAL);
-			CStreaming::RemoveBigBuildings(LEVEL_SUBURBAN);
+			CStreaming::RemoveUnusedBigBuildings(CGame::currLevel);
+			removeBigBuildings = true;
 		}
 		else {
-			LoadingScreen("NO MORE MEMORY", nil, nil);
-			LoadingScreen("NO MORE MEMORY", nil, nil);
+			CStreaming::DeleteAllRwObjects();
+			CStreaming::RemoveAllUnusedModels();
 		}
 		CGame::TidyUpMemory(true, false);
 	}
 	void *mem = Malloc(size);
-	if (removeCollision) {
-		CTimer::Stop();
-		// TODO: different on PS2
-		CFileLoader::LoadCollisionFromDatFile(CCollision::ms_collisionInMemory);
-		removeCollision = false;
-		CTimer::Update();
-	}
 	if (removeBigBuildings || removeIslands) {
 		CTimer::Stop();
 		if (!CGame::playingIntro)
-			CStreaming::RequestBigBuildings(CGame::currLevel);
+			CStreaming::RequestBigBuildings(CGame::currLevel, TheCamera.GetPosition());
 		CStreaming::LoadAllRequestedModels(true);
 		removeBigBuildings = false;
 		removeIslands = false;
 		CTimer::Update();
 	}
+
 	recursion--;
 	return mem;
 }

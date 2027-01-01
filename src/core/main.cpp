@@ -75,6 +75,7 @@
 #include "custompipes.h"
 #include "screendroplets.h"
 #include "VarConsole.h"
+#include "MemoryMgr.h"
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
 #endif

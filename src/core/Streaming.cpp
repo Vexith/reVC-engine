@@ -37,7 +37,9 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "VarConsole.h"
-
+#ifdef GTA_PS2
+#include <unistd.h>
+#endif
 #ifdef PS2_MENU
 #define ISLAND_LOADING_IS(p) 
 #define ISLAND_LOADING_ISNT(p)
@@ -227,8 +229,17 @@ CStreaming::Init2(void)
 
 	// PC only, figure out how much memory we got
 #ifdef GTA_PS2
-	ms_memoryAvailable = 6 * 1024 * 1024;
-	desiredNumVehiclesLoaded = 3;
+	uintptr_t heapEnd = (uintptr_t)sbrk(0);
+	size_t totalRam = 32 * 1024 * 1024;
+		size_t reserveForCutscenes = 6656 * 1024; // 6.5 MB free for heap and cutscenes
+	if (totalRam > heapEnd + reserveForCutscenes)
+		ms_memoryAvailable = totalRam - heapEnd - reserveForCutscenes;
+	else
+		ms_memoryAvailable = 6 * 1024 * 1024;
+	if (ms_memoryAvailable > 10 * 1024 * 1024)
+		ms_memoryAvailable = 10 * 1024 * 1024;
+	desiredNumVehiclesLoaded = 4;
+	debug("PS2 Streaming dynamic memory: %zu KB (heapEnd=0x%x)\n", ms_memoryAvailable / 1024, (unsigned)heapEnd);
 #elif defined(GTA_PC
 #define MB (1024*1024)
 #ifdef FIX_BUGS
@@ -373,11 +384,7 @@ CStreaming::Update(void)
 	//if (CPad::GetPad(1)->GetLeftShoulder2JustDown() && CPad::GetPad(1)->GetRightShoulder1() && CPad::GetPad(1)->GetRightShoulder2())
 	//	PrintRequestList();
 
-	for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
-		prev = si->m_prev;
-		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
-			RemoveModel(si - ms_aInfoForModel);
-	}
+	
 }
 
 void
@@ -386,7 +393,7 @@ CStreaming::LoadCdDirectory(void)
 	char dirname[132];
 	int i;
 
-#ifdef GTA_PC
+#if defined(GTA_PC) || defined(GTA_PS2)
 	ms_imageOffsets[0] = 0;
 	ms_imageOffsets[1] = -1;
 	ms_imageOffsets[2] = -1;
@@ -2651,15 +2658,19 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float x, float y, float 
 		e->m_scanCode = CWorld::GetCurrentScanCode();
 		if(!e->bStreamingDontDelete && IsAreaVisible(e->m_area) && !e->bDontStream && e->bIsVisible){
 			CTimeModelInfo *mi = (CTimeModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
-			if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff())) {
+		if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff())) {
 				lodDistSq = sq(mi->GetLargestLodDistance());
 				lodDistSq = Min(lodDistSq, sq(STREAM_DIST));
 				pos = CVector2D(e->GetPosition());
 				if(xmin < pos.x && pos.x < xmax &&
 				   ymin < pos.y && pos.y < ymax &&
-				   (CVector2D(x, y) - pos).MagnitudeSqr() < lodDistSq)
+				   (CVector2D(x, y) - pos).MagnitudeSqr() < lodDistSq) {
+					if (mi->GetRwObject() && !e->m_rwObject)
+						e->CreateRwObject();
 					RequestModel(e->GetModelIndex(), flags);
+				}
 			}
+
 		}
 	}
 }
@@ -2679,8 +2690,12 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, int32 flags)
 		e->m_scanCode = CWorld::GetCurrentScanCode();
 		if(!e->bStreamingDontDelete && IsAreaVisible(e->m_area) && !e->bDontStream && e->bIsVisible){
 			CTimeModelInfo *mi = (CTimeModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
-			if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
+		if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff())) {
+				if (mi->GetRwObject() && !e->m_rwObject)
+					e->CreateRwObject();
 				RequestModel(e->GetModelIndex(), flags);
+			}
+
 		}
 	}
 }
@@ -3095,7 +3110,7 @@ CStreaming::MakeSpaceFor(int32 size)
 {
 #ifdef GTA_PS2
 	if (ms_memoryAvailable == 0)
-		ms_memoryAvailable = 6 * 1024 * 1024;
+		ms_memoryAvailable = 8 * 1024 * 1024;
 #elif defined(FIX_BUGS)
 #define MB (1024 * 1024)
 	if(ms_memoryAvailable == 0) {

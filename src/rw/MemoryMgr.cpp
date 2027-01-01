@@ -1,7 +1,7 @@
 #include "common.h"
 #include "MemoryHeap.h"
 #include "MemoryMgr.h"
-
+#include "Streaming.h"
 
 uint8 *pMemoryTop;
 
@@ -34,23 +34,103 @@ RwMemoryFunctions memFuncs = {
 	MemoryMgrCalloc
 };
 
-#ifdef USE_CUSTOM_ALLOCATOR
-// game seems to be using heap directly here, but this is nicer
 void *operator new(size_t sz) throw() { return MemoryMgrMalloc(sz); }
 void *operator new[](size_t sz) throw() { return MemoryMgrMalloc(sz); }
 void operator delete(void *ptr) throw() { MemoryMgrFree(ptr); }
 void operator delete[](void *ptr) throw() { MemoryMgrFree(ptr); }
+
+extern "C" void *__real_malloc(size_t size);
+extern "C" void *__real_realloc(void *ptr, size_t size);
+extern "C" void *__real_calloc(size_t num, size_t size);
+extern "C" void __real_free(void *ptr);
+
+static bool
+TryFreeStreamingMemory(void)
+{
+	if (CStreaming::RemoveLeastUsedModel(0))
+		return true;
+	if (CStreaming::ms_memoryUsed > 1024 * 1024) {
+		size_t before = CStreaming::ms_memoryUsed;
+		CStreaming::DeleteRwObjectsBehindCamera(CStreaming::ms_memoryUsed / 2);
+		return CStreaming::ms_memoryUsed < before;
+	}
+	return false;
+}
+
+extern "C" void *
+__wrap_malloc(size_t size)
+{
+#ifdef USE_CUSTOM_ALLOCATOR
+	if (gMainHeap.m_start != nil)
+		return gMainHeap.Malloc(size);
 #endif
+	void *mem = __real_malloc(size);
+#ifndef USE_CUSTOM_ALLOCATOR
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = __real_malloc(size);
+#endif
+	return mem;
+}
+
+extern "C" void *
+__wrap_realloc(void *ptr, size_t size)
+{
+#ifdef USE_CUSTOM_ALLOCATOR
+	if (gMainHeap.m_start != nil)
+		return gMainHeap.Realloc(ptr, size);
+#endif
+	void *mem = __real_realloc(ptr, size);
+#ifndef USE_CUSTOM_ALLOCATOR
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = __real_realloc(ptr, size);
+#endif
+	return mem;
+}
+
+extern "C" void *
+__wrap_calloc(size_t num, size_t size)
+{
+#ifdef USE_CUSTOM_ALLOCATOR
+	if (gMainHeap.m_start != nil) {
+		void *mem = gMainHeap.Malloc(num * size);
+		if (mem != nil)
+			memset(mem, 0, num * size);
+		return mem;
+	}
+#endif
+	void *mem = __real_calloc(num, size);
+#ifndef USE_CUSTOM_ALLOCATOR
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = __real_calloc(num, size);
+#endif
+	return mem;
+}
+
+extern "C" void
+__wrap_free(void *ptr)
+{
+	if (ptr == nil)
+		return;
+#ifdef USE_CUSTOM_ALLOCATOR
+	if (gMainHeap.m_start != nil && (uint8 *)ptr >= (uint8 *)gMainHeap.m_start && (uint8 *)ptr <= (uint8 *)gMainHeap.m_end) {
+		gMainHeap.Free(ptr);
+		return;
+	}
+#endif
+	__real_free(ptr);
+}
 
 void*
 MemoryMgrMalloc(size_t size)
 {
 #ifdef USE_CUSTOM_ALLOCATOR
 	void *mem = gMainHeap.Malloc(size);
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = gMainHeap.Malloc(size);
 #else
-	void *mem = malloc(size);
+	void *mem = __wrap_malloc(size);
 #endif
-	if((uint8*)mem + size > pMemoryTop)
+	if(mem != nil && (uint8*)mem + size > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
 	return mem;
 }
@@ -60,10 +140,12 @@ MemoryMgrRealloc(void *ptr, size_t size)
 {
 #ifdef USE_CUSTOM_ALLOCATOR
 	void *mem = gMainHeap.Realloc(ptr, size);
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = gMainHeap.Realloc(ptr, size);
 #else
-	void *mem = realloc(ptr, size);
+	void *mem = __wrap_realloc(ptr, size);
 #endif
-	if((uint8*)mem + size  > pMemoryTop)
+	if(mem != nil && (uint8*)mem + size  > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
 	return mem;
 }
@@ -73,13 +155,16 @@ MemoryMgrCalloc(size_t num, size_t size)
 {
 #ifdef USE_CUSTOM_ALLOCATOR
 	void *mem = gMainHeap.Malloc(num*size);
+	while (mem == nil && TryFreeStreamingMemory())
+		mem = gMainHeap.Malloc(num*size);
 #else
-	void *mem = calloc(num, size);
+	void *mem = __wrap_calloc(num, size);
 #endif
-	if((uint8*)mem + size  > pMemoryTop)
+	if(mem != nil && (uint8*)mem + size  > pMemoryTop)
 		pMemoryTop = (uint8*)mem + size ;
 #ifdef FIX_BUGS
-	memset(mem, 0, num*size);
+	if (mem != nil)
+		memset(mem, 0, num*size);
 #endif
 	return mem;
 }

@@ -1,6 +1,6 @@
 #ifndef _WIN32
 #include "common.h"
-#if defined(GTA_PC) || defined(GTA_MOBILE) || defined(PS2)
+#if (defined(GTA_PC) || defined(GTA_MOBILE)) && !defined(GTA_PS2)
 #include "crossplatform.h"
 #include <signal.h>
 #include <pthread.h>
